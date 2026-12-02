@@ -143,6 +143,20 @@ def test_a_wandb_project_name_wandb_would_refuse_is_refused_at_load():
         make_config(wandb_project="p" * 129)
 
 
+@pytest.mark.parametrize(
+    "ttl", [0, 3600, 315_360_000], ids=["indefinitely", "an hour", "ten years"]
+)
+def test_a_checkpoint_ttl_loops_accepts_is_accepted(ttl):
+    assert make_config(checkpoint_ttl_seconds=ttl).output.checkpoint_ttl_seconds == ttl
+
+
+@pytest.mark.parametrize("ttl", [1, 3599, 315_360_001])
+def test_a_checkpoint_ttl_loops_would_refuse_is_refused_at_load(ttl):
+    """Loops refuses it only when it saves the first checkpoint, deep into a run."""
+    with pytest.raises(ValidationError, match="0 to keep checkpoints indefinitely"):
+        make_config(checkpoint_ttl_seconds=ttl)
+
+
 def test_an_optimizer_to_start_from_needs_the_weights_it_comes_with():
     with pytest.raises(ValidationError, match="set init_from"):
         make_config(init_from_optimizer=True)
