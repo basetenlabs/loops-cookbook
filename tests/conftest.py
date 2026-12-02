@@ -42,6 +42,7 @@ for directory in (
     # and ``baseline_environment``, imported by tests and named by Harbor jobs.
     "tests/fixtures/offline",
     "examples/sat",
+    "examples/rlve",
 ):
     sys.path.insert(0, str(ROOT / directory))
 

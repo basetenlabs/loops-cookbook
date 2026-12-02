@@ -1,0 +1,81 @@
+# The same run as train.toml, trained with score-centered REINFORCE instead of CISPO.
+# uv run loops run examples/rlve/train_score_centered.toml
+
+recipe = "rl"
+
+[rollout_runtime]
+factory = "loops_cookbook.episodes:create_runtime"
+
+[rollout_runtime.config]
+episode = "rlve_episode:RlveEpisode"
+agent_timeout_seconds = 1800
+
+[rollout_runtime.files]
+tasks = "tasks.jsonl"
+
+[model]
+base_model = "Qwen/Qwen3.6-35B-A3B"
+lora_rank = 32
+max_seq_len = 65536
+# With thinking off, the model works the problem in its reply, in about 11k tokens.
+renderer_chat_template_kwargs = { enable_thinking = false }
+
+[sampling]
+# A reply cut off at this limit scores 0. At 8192, the model learned to stop
+# searching and guess, and its accuracy collapsed.
+max_generation_tokens = 16384
+
+[training]
+mode = "async"
+# 200 equals max_steps, so staleness never blocks a rollout from training.
+max_steps_off_policy = 200
+# Each rollout is one reply from one policy version.
+max_policy_delta_in_trajectory = 0
+# Admit groups for 4 batches ahead (256 rollouts), so the 128 in-flight limit binds first.
+admission_steps_ahead = 4
+group_size = 8
+groups_per_step = 8
+max_steps = 200
+learning_rate = 0.00001
+loss_fn = "score_centered_reinforce"
+loss_fn_config = { kl_coeff = 0.0 }
+# Loops' trainer for this mixture-of-experts model replays expert routes for this loss,
+# so the sampler must capture them.
+router_replay = true
+# Never abort a step for rollouts that fail or for groups whose rollouts all score
+# the same. Early on, most groups score 0 on every rollout.
+max_group_losses = 0
+max_consecutive_unusable_groups = 0
+
+[training.score_centering]
+capture_top_k = 128
+
+[rollout]
+# Serverless samplers are shared, so keep about 128 requests in flight with the eval.
+max_concurrent_rollouts = 112
+max_concurrent_verifiers = 32
+setup_timeout_seconds = 60
+
+[rollout.grading]
+timeout_seconds = 30
+
+[eval]
+every_steps = 20
+
+# 64 held-out seeds. Eval rollouts run on top of training's 112, for 128 in flight.
+[eval.sets.heldout]
+samples_per_task = 2
+max_concurrent_rollouts = 16
+
+[eval.sets.heldout.rollout_runtime.files]
+tasks = "eval_tasks.jsonl"
+
+[compute]
+scope = "serverless"
+
+[output]
+run_name = "rlve-score-centered"
+output_dir = "runs/rlve-score-centered"
+trainer_checkpoint_every = 20
+sampler_checkpoint_every = 20
+checkpoint_ttl_seconds = 0
