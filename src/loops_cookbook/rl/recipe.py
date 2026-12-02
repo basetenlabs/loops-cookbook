@@ -448,7 +448,18 @@ class _NoTrainer:
 def _describe_loss(training: TrainingSettings) -> str:
     if training.custom_loss is not None:
         return f"custom ({training.custom_loss.factory})"
-    settings = ", ".join(f"{key} {value:g}" for key, value in training.loss_fn_config.items())
+    settings = ", ".join(
+        f"{key} {value:g}" if isinstance(value, float) else f"{key} {value}"
+        for key, value in training.loss_fn_config.items()
+    )
+    if training.score_centering is not None:
+        capture = training.score_centering
+        mode = (
+            f"samples {capture.samples}"
+            if capture.samples
+            else f"capture_top_k {capture.capture_top_k}"
+        )
+        settings = ", ".join(filter(None, (settings, f"score centering {mode}")))
     return f"{training.loss_fn} ({settings})" if settings else training.loss_fn
 
 

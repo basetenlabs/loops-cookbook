@@ -13,6 +13,9 @@ from loops_cookbook.rl.grpo import (
     build_rows,
     build_rows_in_slices,
     normalize_batch_provenance,
+    normalize_sampling_inputs,
+    trains_with_scores,
+    with_score_centering_inputs,
 )
 
 
@@ -403,3 +406,71 @@ def test_a_fully_recorded_batch_keeps_its_provenance():
     ]
     assert normalize_batch_provenance(rows) is rows
     assert not any(row.routed for row in normalize_batch_provenance(rows, enabled=False))
+
+
+# Score-centered REINFORCE
+
+
+def score_centered_row(kl_weights):
+    """A chain of a summarizer's untrained generation, then the agent's trained one."""
+    auxiliary = replace(
+        sample("aux", [1], [2, 3], version=0, recorded=True), producer="summary", trainable=False
+    )
+    main = sample("main", [1, 2, 3, 4], [5, 6], version=1, recorded=True)
+    rollout = make_rollout("t", "g", "r", (auxiliary, main))
+    (chain,) = rollout.chains
+    (row,) = build_rows(rollout, 0.5)
+    return row, with_score_centering_inputs(row, chain, kl_weights=kl_weights)
+
+
+def test_score_centering_gives_every_sampled_target_its_sampler_logprob():
+    """The trainer checks the logprobs of untrained generations against the record too,
+    but only the actions keep an advantage."""
+    before, row = score_centered_row(kl_weights=False)
+    inputs = row.datum.loss_fn_inputs
+    assert inputs["logprobs"].data == [-0.5, -0.5, 0.0, -0.5, -0.5]
+    assert inputs["advantages"].data == before.datum.loss_fn_inputs["advantages"].data
+    assert inputs["advantages"].data == [0.0, 0.0, 0.0, 0.5, 0.5]
+    assert "kl_weights" not in inputs
+    assert row.actions == before.actions and row.routed
+
+
+def test_a_kl_penalty_weighs_each_action_once_and_nothing_else():
+    _, row = score_centered_row(kl_weights=True)
+    weights = row.datum.loss_fn_inputs["kl_weights"]
+    assert weights.data == [0.0, 0.0, 0.0, 1.0, 1.0]
+    assert weights.shape == row.datum.loss_fn_inputs["target_tokens"].shape
+
+
+def test_a_rollout_trains_under_score_centering_while_one_row_is_recorded():
+    recorded = sample("a", [1], [2], recorded=True)
+    fork = sample("b", [7], [8], conversation="other")
+    assert trains_with_scores(make_rollout("t", "g", "r", (recorded,)))
+    assert trains_with_scores(make_rollout("t", "g", "r", (recorded, fork)))
+    assert not trains_with_scores(make_rollout("t", "g", "r", (fork,)))
+    # An unrecorded generation spoils the whole chain it joins.
+    joined = sample("c", [1, 2, 3], [4])
+    assert not trains_with_scores(make_rollout("t", "g", "r", (recorded, joined)))
+
+
+def test_score_centering_inputs_and_sampling_inputs_keep_each_other():
+    """Both add loss inputs to a row, in this order, and neither drops the other's."""
+    auxiliary = replace(
+        sample("aux", [1], [2, 3], version=0, recorded=True), producer="summary", trainable=False
+    )
+    main = replace(sample("main", [1, 2, 3, 4], [5, 6], recorded=True), temperature=0.7, top_k=20)
+    rollout = make_rollout("t", "g", "r", (auxiliary, main))
+    (chain,) = rollout.chains
+    (row,) = build_rows(rollout, 0.5)
+    other = build_rows(make_rollout("t", "g", "x", (sample("x", [1], [2], recorded=True),)), 0.5)
+    rows = normalize_sampling_inputs(
+        [with_score_centering_inputs(row, chain, kl_weights=True), *other]
+    )
+    inputs = rows[0].datum.loss_fn_inputs
+    assert inputs["logprobs"].data == [-0.5, -0.5, 0.0, -0.5, -0.5]
+    assert inputs["kl_weights"].data == [0.0, 0.0, 0.0, 1.0, 1.0]
+    assert inputs["temperatures"].data == pytest.approx([1.0, 1.0, 1.0, 0.7, 0.7])
+    assert inputs["top_k"].data == [0.0, 0.0, 0.0, 20.0, 20.0]
+    # Every row carries the same sampling inputs, neutral where nothing set them.
+    assert {"temperatures", "top_k"} <= rows[1].datum.loss_fn_inputs.keys()
+    assert all(r.routed for r in rows)

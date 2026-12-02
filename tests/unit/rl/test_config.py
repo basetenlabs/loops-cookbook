@@ -8,7 +8,13 @@ import re
 import pytest
 from baseten.loops.models import AdamParams
 from pydantic import ValidationError
-from support.builders import REQUIRED, config_values, make_config
+from support.builders import (
+    REQUIRED,
+    SCORE_CENTERED,
+    config_values,
+    make_config,
+    requires_score_capture,
+)
 from support.configs import MINIMAL, write_toml
 
 from loops_cookbook import command
@@ -451,6 +457,84 @@ def test_each_loss_accepts_the_reductions_that_mean_the_same_for_it(training):
 def test_invalid_aggregation_is_rejected_before_training(training, error):
     with pytest.raises(ValueError, match=error):
         make_config(**training)
+
+
+@requires_score_capture
+@pytest.mark.parametrize(
+    ("capture", "options"),
+    [
+        ({"samples": 1}, {"score_centering_samples": 1}),
+        ({"samples": 64}, {"score_centering_samples": 64}),
+        ({"capture_top_k": 1}, {"score_centering_top_k": 1}),
+        ({"capture_top_k": 256}, {"score_centering_top_k": 256}),
+        (None, {"score_centering_top_k": 128}),
+        ({}, {"score_centering_top_k": 128}),
+    ],
+)
+def test_score_centering_takes_one_capture_mode_within_the_samplers_bounds(capture, options):
+    training = make_config(
+        **{
+            **SCORE_CENTERED,
+            "training.score_centering": capture,
+            "loss_fn_config": {"kl_coeff": 0.01, "kl_estimator": "k1"},
+        }
+    ).training
+    assert training.score_centering is not None
+    assert training.score_centering.sample_options() == options
+    assert training.records_generations and not training.router_replay
+    assert training.kl_coeff == 0.01
+
+
+@requires_score_capture
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        (
+            {"training.score_centering": {"samples": 8, "capture_top_k": 8}},
+            "takes one capture mode",
+        ),
+        ({"training.score_centering": {"samples": 0}}, "greater than or equal to 1"),
+        ({"training.score_centering": {"samples": 65}}, "less than or equal to 64"),
+        ({"training.score_centering": {"capture_top_k": 0}}, "greater than or equal to 1"),
+        ({"training.score_centering": {"capture_top_k": 257}}, "less than or equal to 256"),
+        ({"training.score_centering": {"draws": 8}}, "Extra inputs"),
+        ({"loss_fn": "cispo"}, 'only when loss_fn = "score_centered_reinforce"'),
+        (
+            {"loss_fn": "custom", "custom_loss": {"factory": "m:f"}},
+            'only when loss_fn = "score_centered_reinforce"',
+        ),
+        ({"loss_aggregation": "token_mean"}, 'only loss_aggregation = "sum"'),
+        ({"loss_aggregation": "task_mean"}, 'only loss_aggregation = "sum"'),
+        (
+            {"loss_aggregation": "fixed_budget", "loss_token_budget": 10},
+            'only loss_aggregation = "sum"',
+        ),
+        ({"loss_fn_config": {"kl_coeff": -0.1}}, "greater than or equal to 0"),
+        ({"loss_fn_config": {"kl_coeff": float("inf")}}, "finite"),
+        ({"loss_fn_config": {"kl_coeff": "0.1"}}, "valid number"),
+        ({"loss_fn_config": {"kl_estimator": "k3"}}, "'k1'"),
+        ({"loss_fn_config": {"skip_token_normalization": 0.0}}, "Extra inputs"),
+        ({"loss_fn_config": {"clip_high_threshold": 1.2}}, "Extra inputs"),
+        ({"has_images": True}, "cannot record image prompts"),
+    ],
+)
+def test_score_centering_is_refused_where_the_trainer_would_refuse_it(overrides, error):
+    with pytest.raises(ValidationError, match=error):
+        make_config(**{**SCORE_CENTERED, **overrides})
+
+
+def test_score_centering_is_refused_on_an_sdk_that_cannot_ask_for_capture(monkeypatch):
+    from loops_cookbook.rl import config as config_module
+
+    monkeypatch.setattr(config_module, "sdk_captures_scores", lambda: False)
+    with pytest.raises(ValidationError, match="baseten-loops 0.37"):
+        make_config(**SCORE_CENTERED)
+
+
+def test_other_losses_leave_the_sampler_unrecorded_unless_replay_is_on():
+    training = make_config().training
+    assert not training.records_generations and training.kl_coeff == 0
+    assert make_config(router_replay=True).training.records_generations
 
 
 def test_reuse_run_id_is_configurable_and_not_a_file_reference(tmp_path, checked):

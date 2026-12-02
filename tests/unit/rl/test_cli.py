@@ -6,6 +6,7 @@ import os
 import sys
 
 import pytest
+from support.builders import requires_score_capture
 from support.configs import MINIMAL, write_toml
 
 from loops_cookbook import command
@@ -212,6 +213,19 @@ def test_check_makes_the_loss_and_names_it(tmp_path, monkeypatch, loops_check, f
     code, out, err = loops_check(_pattern_config(tmp_path, monkeypatch, table), *flags)
     assert code == 0, err
     assert shown in out
+
+
+@requires_score_capture
+def test_check_names_the_score_centered_loss_and_its_capture(tmp_path, monkeypatch, loops_check):
+    table = {
+        "training": {"score_centering": {"capture_top_k": 64}, "loss_fn_config": {"kl_coeff": 0.01}}
+    }
+    path = _pattern_config(tmp_path, monkeypatch, table)
+    code, out, err = loops_check(path, "--training.loss_fn", "score_centered_reinforce")
+    assert code == 0, err
+    assert (
+        "Loss: score_centered_reinforce (kl_coeff 0.01, score centering capture_top_k 64)\n" in out
+    )
 
 
 def test_check_refuses_a_custom_loss_factory_that_makes_no_function(

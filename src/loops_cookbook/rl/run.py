@@ -78,6 +78,8 @@ from loops_cookbook.rl.grpo import (
     build_rows_in_slices,
     normalize_batch_provenance,
     normalize_sampling_inputs_in_slices,
+    recorded,
+    with_score_centering_inputs,
 )
 from loops_cookbook.rl.metrics import metadata_means, rollout_metrics, trajectory_metrics
 from loops_cookbook.rl.pipeline import Pipeline, UnusableGroupsError
@@ -521,15 +523,22 @@ class ScoredBatch:
     advantages: list[float]
     versions: list[int]
     forked_rollouts: int  # Rollouts whose generations form more than one chain.
+    # Rows that score-centered REINFORCE dropped, because the sampler didn't record one
+    # of their generations. It is None for every other loss.
+    unscored_datums: int | None = None
 
 
-def score_batch(groups) -> Sliced[ScoredBatch]:
+def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[ScoredBatch]:
     """Derive all training rows, pausing after each row.
 
-    It runs only after freshness selection, which keeps or drops whole rollouts.
+    It runs only after freshness selection, which keeps or drops whole rollouts. With
+    score-centered REINFORCE, it drops each row that has a generation the sampler didn't
+    record, because the trainer would refuse the whole batch for it.
     """
+    score_centered = training is not None and training.score_centered
+    kl_weights = training is not None and training.kl_coeff > 0
     rows_by_group, rewards, advs, versions = [], [], [], []
-    forked = 0
+    forked = unscored = 0
     for group in groups:
         group_rewards = [rollout.reward for rollout in group.members]
         if any(reward is None for reward in group_rewards):
@@ -543,12 +552,41 @@ def score_batch(groups) -> Sliced[ScoredBatch]:
                 continue
             chains = rollout.chains
             forked += len(chains) > 1
-            rows.extend((yield from build_rows_in_slices(rollout, advantage, chains)))
+            if score_centered:
+                chains = [chain for chain in chains if any(s.trainable for s in chain)]
+                kept = [chain for chain in chains if recorded(chain)]
+                for chain in chains:
+                    if not recorded(chain):
+                        unscored += 1
+                        _warn_unscored(rollout.identity.rollout_id, chain)
+                if not kept:
+                    # Every row is dropped, so the rollout is a baseline only.
+                    continue
+                built = yield from build_rows_in_slices(rollout, advantage, kept)
+                for row, chain in zip(built, kept, strict=True):
+                    rows.append(with_score_centering_inputs(row, chain, kl_weights=kl_weights))
+                    yield
+            else:
+                rows.extend((yield from build_rows_in_slices(rollout, advantage, chains)))
             versions.extend(rollout.policy_versions)
         rows_by_group.append(rows)
         rewards.extend(group_rewards)
         advs.extend(group_advs)
-    return ScoredBatch(rows_by_group, rewards, advs, versions, forked)
+    return ScoredBatch(
+        rows_by_group, rewards, advs, versions, forked, unscored if score_centered else None
+    )
+
+
+def _warn_unscored(rollout_id: str, chain) -> None:
+    missing = [sample.sample_id for sample in chain if sample.sequence_id is None]
+    logger.warning(
+        "Rollout %s: dropped a training row, because the sampler returned no record "
+        "(sequence_id) of generation(s) %s. score_centered_reinforce reads the record of "
+        "every generation in a row, and the trainer refuses the whole batch for a row "
+        "without one. score_centering/unscored_datums counts these rows.",
+        rollout_id,
+        ", ".join(missing),
+    )
 
 
 @dataclass(frozen=True)
@@ -570,6 +608,8 @@ class PreparedBatch:
     routed_datums: int  # Rows that name their samples' records, for replay.
     unrecorded_datums: int  # Rows with a generation the sampler didn't record.
     rollout_gauges: dict[str, float]
+    # Rows that score-centered REINFORCE dropped. It is None for every other loss.
+    unscored_datums: int | None = None
 
     def trained(self) -> PreparedBatch:
         """Return this batch's report without its rows, which the trainer has accumulated."""
@@ -591,7 +631,7 @@ def prepare_batch(
     committed or aborted, so the tasks that run between slices can't change what is
     prepared.
     """
-    scored = yield from score_batch(groups)
+    scored = yield from score_batch(groups, training)
     batch = yield from aggregate_loss_in_slices(scored.rows_by_group, training)
     # Weighted rows share targets and inputs, but they replace the advantage arrays.
     # The originals are freed now, before transport, a group at a time, because
@@ -601,7 +641,9 @@ def prepare_batch(
     for unweighted in scored.rows_by_group:
         unweighted.clear()
         yield
-    rows = normalize_batch_provenance(batch.rows, enabled=training.router_replay)
+    # Score centering already dropped every row without provenance, so its batch keeps
+    # provenance whole.
+    rows = normalize_batch_provenance(batch.rows, enabled=training.records_generations)
     yield
     # Every built-in loss takes the sampling inputs. A custom loss gets none, because
     # its path scores at temperature 1 over the full vocabulary.
@@ -619,6 +661,7 @@ def prepare_batch(
         sum(row.routed for row in rows),
         unrecorded,
         {**trajectory_metrics(selected), **rollout_metrics(selected, limit=metrics_limit)},
+        scored.unscored_datums,
     )
 
 
@@ -726,6 +769,8 @@ def _update_gauges(
     gauges["trajectory/mixed_policy_rollouts"] = mixed_policy_rollouts(selected)
     gauges["r3/routed_datums"] = batch.routed_datums
     gauges["r3/unrecorded_datums"] = batch.unrecorded_datums
+    if batch.unscored_datums is not None:
+        gauges["score_centering/unscored_datums"] = batch.unscored_datums
     return gauges
 
 
@@ -1120,6 +1165,11 @@ class Run:
                 max_trajectory_tokens=config.trajectory_tokens,
             ),
             records_generations=config.training.router_replay,
+            score_capture=(
+                config.training.score_centering.sample_options()
+                if config.training.score_centering is not None
+                else {}
+            ),
             on_unrecordable_prompt=unrecordable_prompt,
             on_sample=record,
             on_discard=lambda identity, sample: dropped(identity, sample, delivered=True),

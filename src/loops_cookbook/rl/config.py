@@ -9,10 +9,12 @@ which is loaded from ``.env``.
 
 from __future__ import annotations
 
+import inspect
 import math
 import re
 from typing import Literal, Self
 
+from baseten.loops.sampling_client import SamplingClient
 from pydantic import Field, ValidationError, field_validator, model_validator
 
 from loops_cookbook import settings
@@ -92,7 +94,7 @@ class RuntimeSettings(_Section):
         description="Whether the agent's prompts carry images. When it is false, the run "
         "refuses every request that has an image. When it is true, loops check renders a "
         "probe image through every renderer. Loops can't record an image prompt, so router "
-        "replay needs this to be false.",
+        "replay and score_centered_reinforce need this to be false.",
     )
 
     @model_validator(mode="after")
@@ -215,16 +217,41 @@ class DPPOConfig(_Section):
     kl_tau: float = Field(default=1e-3, description="The weight of the KL term.")
 
 
+class ScoreCenteredReinforceConfig(_Section):
+    """Settings for score-centered REINFORCE.
+
+    The loss subtracts the sampler's expected score from the policy gradient, and it
+    can add a KL penalty from the sampler to the trainer.
+    """
+
+    kl_coeff: float = Field(
+        default=0.0,
+        ge=0,
+        description="The weight of the KL penalty. 0 turns the penalty off.",
+    )
+    kl_estimator: Literal["k1"] = Field(
+        default="k1", description="The KL estimator. Loops supports only k1."
+    )
+
+
+SCORE_CENTERED_REINFORCE = "score_centered_reinforce"
+
 # The built-in losses whose inputs are GRPO's logprobs, advantages and loss mask. Each
 # maps to its settings as the Loops trainer validates them, defaults included. Loops
-# itself ignores a key it doesn't know, but these models refuse it.
+# refuses an unknown key only for score_centered_reinforce, but these models refuse it
+# for every loss.
 LOSS_FN_CONFIGS: dict[str, type[_Section]] = {
     "importance_sampling": ImportanceSamplingConfig,
     "ppo": ClipConfig,
     "cispo": ClipConfig,
     "dro": DROConfig,
     "dppo": DPPOConfig,
+    SCORE_CENTERED_REINFORCE: ScoreCenteredReinforceConfig,
 }
+
+
+def _default(value: object) -> str:
+    return f"{value:g}" if isinstance(value, float) else str(value)
 
 
 def _loss_fn_config_keys() -> str:
@@ -232,11 +259,76 @@ def _loss_fn_config_keys() -> str:
     return ". ".join(
         f"{name} takes "
         + (
-            ", ".join(f"{key} ({info.default:g})" for key, info in model.model_fields.items())
+            ", ".join(
+                f"{key} ({_default(info.default)})" for key, info in model.model_fields.items()
+            )
             or "no settings"
         )
         for name, model in LOSS_FN_CONFIGS.items()
     )
+
+
+def sdk_captures_scores() -> bool:
+    """Return whether the installed Loops SDK can ask the sampler for score-centering evidence.
+
+    The SDK added the capture options in baseten-loops 0.37.
+    """
+    return "score_centering_samples" in inspect.signature(SamplingClient.sample_async).parameters
+
+
+DEFAULT_CAPTURE_TOP_K = 128
+"""The capture that Marek and Ryabinin's score-centering paper (arXiv 2609.20807) uses.
+
+In its ablation, 32 and 128 both matched centering over the full vocabulary.
+"""
+
+
+class ScoreCenteringSettings(_Section):
+    """What the sampler captures for score-centered REINFORCE, which is one of two modes."""
+
+    samples: int | None = Field(
+        default=None,
+        ge=1,
+        le=64,
+        description="The number of independent draws that the sampler captures from its "
+        "distribution at each generated token. Set this or capture_top_k, but not both.",
+    )
+    capture_top_k: int | None = Field(
+        default=None,
+        ge=1,
+        le=256,
+        description="The number of most likely tokens whose probabilities the sampler "
+        "captures at each generated token. The trainer models the rest of the "
+        "distribution. The capture never truncates what the policy samples. Set this or "
+        f"samples, but not both. When neither is set, it is {DEFAULT_CAPTURE_TOP_K}.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_mode(cls, data: object) -> object:
+        if (
+            isinstance(data, dict)
+            and data.get("samples") is None
+            and data.get("capture_top_k") is None
+        ):
+            return {**data, "capture_top_k": DEFAULT_CAPTURE_TOP_K}
+        return data
+
+    @model_validator(mode="after")
+    def _one_mode(self) -> Self:
+        if self.samples is not None and self.capture_top_k is not None:
+            raise ValueError(
+                "[training.score_centering] takes one capture mode. Set samples or "
+                "capture_top_k, but not both"
+            )
+        return self
+
+    def sample_options(self) -> dict[str, int]:
+        """Return the capture option that every training sample request passes to the SDK."""
+        if self.samples is not None:
+            return {"score_centering_samples": self.samples}
+        assert self.capture_top_k is not None  # _one_mode holds one of the two.
+        return {"score_centering_top_k": self.capture_top_k}
 
 
 class CustomLossSettings(_Section):
@@ -267,19 +359,34 @@ class TrainingSettings(_TrainingSettings):
         "tolerance rather than a minimum, so it keeps its meaning when group_size changes.",
     )
     groups_per_step: int = Field(ge=1, description="The number of groups in each optimizer update.")
-    loss_fn: Literal["importance_sampling", "ppo", "cispo", "dro", "dppo", "custom"] = Field(
+    loss_fn: Literal[
+        "importance_sampling",
+        "ppo",
+        "cispo",
+        "dro",
+        "dppo",
+        "score_centered_reinforce",
+        "custom",
+    ] = Field(
         description="The loss that forward_backward computes. Name one of Loops' built-in "
         "losses, or custom for your own loss from [training.custom_loss], which runs "
-        "through forward_backward_custom.",
+        "through forward_backward_custom. score_centered_reinforce also reads "
+        "[training.score_centering].",
     )
-    loss_fn_config: dict[str, float] = Field(
-        default_factory=dict[str, float],
+    loss_fn_config: dict[str, float | str] = Field(
+        default_factory=dict[str, float | str],
         description="The built-in loss's settings, which the cookbook hands to Loops as "
         "they are. A key left unset keeps Loops' default. Each loss's settings follow, "
         f"with defaults in parentheses. {_loss_fn_config_keys()}.",
     )
     custom_loss: CustomLossSettings | None = Field(
         default=None, description='Your own loss. It is required when loss_fn = "custom".'
+    )
+    score_centering: ScoreCenteringSettings | None = Field(
+        default=None,
+        description="What the sampler captures for score-centered REINFORCE. It is "
+        'filled in with its defaults when loss_fn = "score_centered_reinforce", and '
+        "refused with any other loss.",
     )
     loss_aggregation: Literal["sum", "token_mean", "fixed_budget", "task_mean"] = Field(
         default="sum",
@@ -373,13 +480,47 @@ class TrainingSettings(_TrainingSettings):
         if self.custom_loss is not None:
             raise ValueError('[training.custom_loss] applies only when loss_fn = "custom"')
         try:
-            LOSS_FN_CONFIGS[self.loss_fn].model_validate(self.loss_fn_config)
+            # Strict, because the cookbook sends these values to Loops as they are.
+            LOSS_FN_CONFIGS[self.loss_fn].model_validate(self.loss_fn_config, strict=True)
         except ValidationError as error:
             problems = "; ".join(
                 f"{'.'.join(map(str, e['loc'])) or 'loss_fn_config'}: {e['msg']}"
                 for e in error.errors()
             )
             raise ValueError(f"loss_fn_config for {self.loss_fn}: {problems}") from None
+        return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_score_centering(cls, data: object) -> object:
+        if (
+            isinstance(data, dict)
+            and data.get("loss_fn") == SCORE_CENTERED_REINFORCE
+            and data.get("score_centering") is None
+        ):
+            return {**data, "score_centering": {}}
+        return data
+
+    @model_validator(mode="after")
+    def _score_centering_settings(self) -> Self:
+        if self.loss_fn != SCORE_CENTERED_REINFORCE:
+            if self.score_centering is not None:
+                raise ValueError(
+                    "[training.score_centering] applies only when loss_fn = "
+                    '"score_centered_reinforce"'
+                )
+            return self
+        if self.loss_aggregation != "sum":
+            raise ValueError(
+                'score_centered_reinforce takes only loss_aggregation = "sum". The '
+                "trainer would divide this loss by a different token count from the one "
+                f"{self.loss_aggregation} divides by"
+            )
+        if not sdk_captures_scores():
+            raise ValueError(
+                "score_centered_reinforce needs baseten-loops 0.37 or later, which can "
+                "ask the sampler for the evidence the loss reads"
+            )
         return self
 
     @model_validator(mode="after")
@@ -450,6 +591,27 @@ class TrainingSettings(_TrainingSettings):
                 "trains"
             )
         return self
+
+    @property
+    def score_centered(self) -> bool:
+        """Whether the loss is score-centered REINFORCE, which reads the sampler's evidence."""
+        return self.loss_fn == SCORE_CENTERED_REINFORCE
+
+    @property
+    def records_generations(self) -> bool:
+        """Whether the sampler records every training generation.
+
+        Router replay reads each record's routes, and score-centered REINFORCE reads its
+        captured scores.
+        """
+        return self.router_replay or self.score_centered
+
+    @property
+    def kl_coeff(self) -> float:
+        """The score-centered loss's KL weight, which is 0 for every other loss."""
+        if not self.score_centered:
+            return 0.0
+        return ScoreCenteredReinforceConfig.model_validate(self.loss_fn_config).kl_coeff
 
     @property
     def steps_off_policy(self) -> int:
@@ -818,13 +980,19 @@ class Config(_Section):
 
     @model_validator(mode="after")
     def _replay_records_text_only(self) -> Self:
-        # Router replay names the sampler's record of every generation, and Loops
-        # records only tokenized text prompts. An image prompt would fail to sample.
+        # Router replay and score centering name the sampler's record of every
+        # generation, and Loops records only tokenized text prompts. An image prompt
+        # would fail to sample.
         if self.rollout_runtime.has_images and self.training.router_replay:
             raise ValueError(
                 "router_replay records every generation, and Loops cannot record image "
                 "prompts. Set [training] router_replay = false when [rollout_runtime] has_images "
                 "= true."
+            )
+        if self.rollout_runtime.has_images and self.training.score_centered:
+            raise ValueError(
+                "score_centered_reinforce records every generation, and Loops cannot record "
+                "image prompts. Choose another loss_fn when [rollout_runtime] has_images = true."
             )
         return self
 

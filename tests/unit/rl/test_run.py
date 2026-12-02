@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 from baseten.loops.models import SamplingParams
+from support.builders import SCORE_CENTERED, requires_score_capture
 from support.cancellation import (
     Gate,
     Landing,
@@ -556,6 +557,74 @@ async def test_batch_replay_normalization_precedes_submission_and_saved_evidence
     assert step["r3/routed_datums"] == (0 if unrecorded else len(rows))
     assert step["r3/unrecorded_datums"] == (1 if unrecorded else 0)
     assert audit_run(run.out).datums == len(rows)
+
+
+class ScoreRecordingTrainer(MemoryTrainer):
+    """Records every generation except the ones ``unrecorded`` names, by call number."""
+
+    def __init__(self, unrecorded=()):
+        super().__init__()
+        self.unrecorded, self.calls, self.requests = set(unrecorded), 0, []
+
+    async def sample_async(self, prompt, **kwargs):
+        response = await super().sample_async(prompt, **kwargs)
+        self.calls += 1
+        self.requests.append(kwargs)
+        if self.calls not in self.unrecorded:
+            response.sequences[0].sequence_id = f"seq-{self.calls}"
+        return response
+
+
+@requires_score_capture
+@pytest.mark.parametrize(("kl_coeff", "kl_weights"), [(0.0, False), (0.05, True)])
+async def test_score_centering_drops_an_unrecorded_row_and_trains_the_rest(
+    rl_run, caplog, kl_coeff, kl_weights
+):
+    """The trainer refuses a whole batch for one row without evidence, so that row is
+    dropped loudly, and the rest of the batch trains with its provenance."""
+    trainer = ScoreRecordingTrainer(unrecorded={1})
+    run, _, _ = rl_run(
+        trainer,
+        max_steps=1,
+        trace="full",
+        **{
+            **SCORE_CENTERED,
+            "training.score_centering": {"capture_top_k": 32},
+            "sampling.temperature": 0.7,
+        },
+        loss_fn_config={"kl_coeff": kl_coeff},
+    )
+    caplog.set_level(logging.WARNING)
+    assert (await asyncio.wait_for(run.execute(), timeout=5)).ok
+    assert {request["score_centering_top_k"] for request in trainer.requests} == {32}
+    assert {request["include_routed_experts"] for request in trainer.requests} == {False}
+    rows = trainer.rows[0]
+    group_size = run.config.training.group_size
+    assert len(rows) == group_size - 1
+    assert all(row.routed for row in rows)
+    assert all(("kl_weights" in row.datum.loss_fn_inputs) is kl_weights for row in rows)
+    # This loss applies the sampler's temperature, so the rows carry it to the trainer.
+    assert all("temperatures" in row.datum.loss_fn_inputs for row in rows)
+    step = json.loads((run.out / "steps.jsonl").read_text().strip())
+    assert step["score_centering/unscored_datums"] == 1
+    assert step["r3/routed_datums"] == len(rows)
+    # The warning names the rollout, which still counts in its group's baseline.
+    (warning,) = [r for r in caplog.records if "dropped a training row" in r.getMessage()]
+    named = [r for r in records(run) if r["rollout_id"] in warning.getMessage()]
+    assert [r["disposition"] for r in named] == ["trained"]
+
+
+@requires_score_capture
+async def test_a_group_without_any_recorded_row_to_train_is_unusable(rl_run, caplog):
+    """A member that score centering can't train is a baseline only, like a member whose
+    agent discarded every turn. A group of only those trains nothing."""
+    trainer = ScoreRecordingTrainer(unrecorded=range(1, 100))
+    run, _, _ = rl_run(trainer, max_consecutive_unusable_groups=2, **SCORE_CENTERED)
+    caplog.set_level(logging.WARNING)
+    outcome = await asyncio.wait_for(run.execute(), timeout=5)
+    assert outcome.status == "aborted" and not trainer.rows
+    assert outcome.discards["nothing_to_train"] == 2 * run.config.training.group_size
+    assert "score_centered_reinforce needs those records" in caplog.text
 
 
 async def test_preflight_failure_closes_boundaries(rl_run):
@@ -1579,14 +1648,14 @@ async def test_a_steps_batch_is_prepared_in_slices_on_the_event_loop(rl_run, mon
     scorers, seen, turns, cpu = [], [], 0, 0.0
     score_batch = run_module.score_batch
 
-    def scored_in_slices(groups):
+    def scored_in_slices(groups, training=None):
         nonlocal cpu
         scorers.append(threading.current_thread())
         for _ in range(5):
             seen.append(turns)
             cpu += 0.01  # a rollout's worth of CPU
             yield
-        return (yield from score_batch(groups))
+        return (yield from score_batch(groups, training))
 
     async def count():
         nonlocal turns

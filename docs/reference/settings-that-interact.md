@@ -9,10 +9,13 @@ Six pairs of settings interact. The cookbook handles every other setting that co
 couple in one of four ways:
 
 - It derives the setting, as it derives Harbor's trial cap.
-- The setting is implied, as route capture and sample recording follow
-  `router_replay`.
+- The setting is implied, as route capture follows `router_replay`, and sample
+  recording follows `router_replay` or the `score_centered_reinforce` loss.
 - It validates the setting, as it checks the trajectory budget against `max_seq_len`,
-  and `router_replay` against `has_images`.
+  and `router_replay` against `has_images`. It also checks the
+  `score_centered_reinforce` loss against `has_images`, `loss_aggregation` and
+  `[training.score_centering]`, as
+  [training.md](training.md#score-centered-reinforce) explains.
 - The setting keeps its meaning at any scale, as `max_group_losses` is a tolerance of
   lost rollouts rather than a floor, so it means the same when `group_size` changes.
 

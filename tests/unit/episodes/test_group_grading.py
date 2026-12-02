@@ -216,9 +216,9 @@ async def test_a_judge_that_changes_nested_metadata_leaves_the_trained_rollouts_
     trained = []
     score_batch = run_module.score_batch
 
-    def recording(groups):
+    def recording(groups, training=None):
         trained.extend(rollout for group in groups for rollout in group.members)
-        return score_batch(groups)
+        return score_batch(groups, training)
 
     monkeypatch.setattr(run_module, "score_batch", recording)
     outcome, _, _ = await train_offline(settings(config, tmp_path, "Tagging"))

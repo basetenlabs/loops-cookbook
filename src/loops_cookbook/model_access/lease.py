@@ -46,9 +46,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from enum import Enum
+from typing import Any
 from uuid import uuid4
 
 from baseten.loops.models import SamplingParams
@@ -160,6 +161,9 @@ class LeaseWiring:
     sampler_version: Callable[[], int | None] = lambda: None
     # Whether the sampler records every generation for router replay. It records text only.
     records_generations: bool = False
+    # The score-centering capture option that every generation passes to the sampler,
+    # such as {"score_centering_samples": 8}.
+    score_capture: Mapping[str, int] = field(default_factory=dict[str, int])
     # A prompt with images reached a sampler that records generations.
     on_unrecordable_prompt: Callable[[], None] = lambda: None
 
@@ -460,6 +464,7 @@ class AttemptLease:
                 "replay. Set [rollout_runtime] has_images = true and [training] "
                 "router_replay = false"
             )
+        capture: dict[str, Any] = dict(self._wiring.score_capture)
         try:
             response = await sampler.sample_async(
                 prompt=prompt.prompt_input,
@@ -472,6 +477,9 @@ class AttemptLease:
                 # A recorded generation carries its routes for router replay. Every
                 # other generation tells the sampler not to capture them.
                 include_routed_experts=self._wiring.records_generations,
+                # The config refuses score centering on an SDK that can't take these
+                # keywords, so on such an SDK the capture is empty.
+                **capture,
             )
         except (SampleTimeoutError, SamplerTerminatedError) as error:
             raise SamplingFailure(f"the Loops sampler failed: {error}") from error

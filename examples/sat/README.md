@@ -24,6 +24,16 @@ uv run loops run   examples/sat/train.toml
 command exits, it leaves the Loops run up, and it logs the run ID and the
 `loops deactivate` command that ends the run.
 
+To train with Loops' score-centered REINFORCE loss instead of CISPO, run
+[train_score_centered.toml](train_score_centered.toml). It needs baseten-loops 0.37 or
+later. The sampler then records every generation, and the loss reads those records.
+See [score-centered REINFORCE](../../docs/reference/training.md#score-centered-reinforce).
+
+```sh
+uv run loops check examples/sat/train_score_centered.toml
+uv run loops run   examples/sat/train_score_centered.toml
+```
+
 ## How it works
 
 [sat_episode.py](sat_episode.py) is the whole rollout runtime.

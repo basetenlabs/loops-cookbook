@@ -12,13 +12,19 @@ import httpx
 import pytest
 from baseten.loops.models import LoadWeightsResponse, TensorData
 from baseten.loops.training_client import TrainingClient
-from support.builders import make_config, make_rollout, make_sample
+from support.builders import (
+    SCORE_CENTERED,
+    make_config,
+    make_rollout,
+    make_sample,
+    requires_score_capture,
+)
 from support.fakes import FakeClient, Future, scored_like_sampler
 
 from loops_cookbook import trainer as trainer_module
 from loops_cookbook.rl.grpo import build_rows
 from loops_cookbook.rl.loss import scored_datum
-from loops_cookbook.rl.trainer import Trainer
+from loops_cookbook.rl.trainer import RoutesRequired, Trainer
 from loops_cookbook.trainer import Capacity
 
 
@@ -562,6 +568,74 @@ async def test_every_publication_records_samples_exactly_when_replay_is_on(loops
     await t.accumulate(datums(2))
     await commit(t)
     assert loops_service.client.recorded == [replay, replay]
+
+
+@requires_score_capture
+async def test_score_centering_records_every_publication_without_router_replay(loops_service):
+    """The loss reads the sampler's record of every generation, so every sampler the run
+    publishes records, whatever router_replay says."""
+    t = Trainer(make_config(**SCORE_CENTERED), None)
+    await t.start()
+    await t.accumulate(datums(2, recorded=True))
+    await commit(t)
+    assert loops_service.client.recorded == [True, True]
+
+
+@requires_score_capture
+@pytest.mark.parametrize(
+    ("loss_fn_config", "sent"),
+    [
+        ({}, {}),
+        ({"kl_coeff": 0.02, "kl_estimator": "k1"}, {"kl_coeff": 0.02, "kl_estimator": "k1"}),
+    ],
+)
+async def test_score_centering_reaches_loops_summed_with_its_provenance(
+    fake_client, loss_fn_config, sent
+):
+    t = trainer(fake_client, checkpoint_every=0, **SCORE_CENTERED, loss_fn_config=loss_fn_config)
+    rows = datums(2, recorded=True)
+    await t.accumulate(rows)
+    await commit(t, rollouts=2)
+    assert fake_client.loss_fns == [
+        ("score_centered_reinforce", {**sent, "skip_token_normalization": True})
+    ]
+    assert fake_client.fb_spans == [[row.datum.model_input_spans for row in rows]]
+
+
+def replay_refused():
+    from baseten.loops.promise_client import RemoteOpError
+
+    operation = SimpleNamespace(fields=dict)
+    return RemoteOpError(
+        "sequence 'seq-1' has no 'moe.routes' payload",
+        "RouterReplayRefusedError",
+        operation=operation,
+    )
+
+
+@requires_score_capture
+async def test_score_centering_on_a_replaying_trainer_says_to_turn_on_router_replay():
+    client = FakeClient()
+    client.forward_backward_async = AsyncMock(side_effect=replay_refused())
+    t = trainer(client, checkpoint_every=0, **SCORE_CENTERED)
+    with pytest.raises(RoutesRequired, match=r"router_replay = true"):
+        await t.accumulate(datums(2, recorded=True))
+
+
+@requires_score_capture
+@pytest.mark.parametrize(
+    "settings",
+    [{**SCORE_CENTERED, "router_replay": True}, {"router_replay": True}],
+    ids=["router replay on", "other loss"],
+)
+async def test_a_replay_refusal_passes_through_when_router_replay_is_on(settings):
+    client = FakeClient()
+    error = replay_refused()
+    client.forward_backward_async = AsyncMock(side_effect=error)
+    t = trainer(client, checkpoint_every=0, **settings)
+    with pytest.raises(type(error)) as caught:
+        await t.accumulate(datums(2, recorded=True))
+    assert caught.value is error
 
 
 async def test_start_settles_sampler_readiness_before_returning(loops_service):
