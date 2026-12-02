@@ -338,6 +338,8 @@ class SamplingPolicy:
     """
 
     temperature: float | None = None
+    top_k: int | None = None
+    top_p: float | None = None
     max_generation_tokens: int | None = None
     max_trajectory_tokens: int | None = None
 
@@ -691,6 +693,10 @@ class Conversation:
         if sampling_params is None:
             if policy.temperature is not None:
                 kwargs.setdefault("temperature", policy.temperature)
+            if policy.top_k is not None:
+                kwargs.setdefault("top_k", policy.top_k)
+            if policy.top_p is not None:
+                kwargs.setdefault("top_p", policy.top_p)
             if policy.max_generation_tokens is not None:
                 kwargs.setdefault("max_tokens", policy.max_generation_tokens)
         if max_trajectory_tokens is None:

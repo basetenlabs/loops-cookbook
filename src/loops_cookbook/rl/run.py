@@ -72,10 +72,12 @@ from loops_cookbook.rl.aggregation import AggregationReport, aggregate_loss_in_s
 from loops_cookbook.rl.config import Config, OpenAISettings, TrainingSettings
 from loops_cookbook.rl.evals import EvalResult, EvalSet, PinnedSampler, SetSlots, evaluate
 from loops_cookbook.rl.grpo import (
+    SamplingInputs,
     TrainingRow,
     advantages,
     build_rows_in_slices,
     normalize_batch_provenance,
+    normalize_sampling_inputs_in_slices,
 )
 from loops_cookbook.rl.metrics import metadata_means, rollout_metrics, trajectory_metrics
 from loops_cookbook.rl.pipeline import Pipeline, UnusableGroupsError
@@ -601,6 +603,11 @@ def prepare_batch(
         yield
     rows = normalize_batch_provenance(batch.rows, enabled=training.router_replay)
     yield
+    # Every built-in loss takes the sampling inputs. A custom loss gets none, because
+    # its path scores at temperature 1 over the full vocabulary.
+    rows = yield from normalize_sampling_inputs_in_slices(
+        rows, enabled=training.loss_fn != "custom"
+    )
     selected = [rollout for group in groups for rollout in group.members]
     return PreparedBatch(
         rows,
@@ -988,8 +995,23 @@ class Run:
             return self.trainer.sampler
 
         cut_short: set[Path] = set()
+        # A custom loss gets the trainer's logprobs at temperature 1 over the full
+        # vocabulary, so its ratios are biased for any other sampling. It warns once.
+        warn_custom = config.training.loss_fn == "custom"
 
         async def record(identity: AttemptIdentity, sample: Sample) -> None:
+            nonlocal warn_custom
+            if warn_custom and sample.trainable and SamplingInputs.of(sample) != SamplingInputs():
+                warn_custom = False
+                logger.warning(
+                    "A training generation sampled with temperature %g, top_k %d and top_p "
+                    "%g. A custom loss gets the trainer's logprobs at temperature 1 over the "
+                    "full vocabulary, so every ratio between the two is biased. To train with "
+                    "a custom loss, sample at temperature 1 with no cut-off.",
+                    sample.temperature,
+                    sample.top_k,
+                    sample.top_p,
+                )
             if config.output.trace == "off":
                 return
             attribution = {
@@ -1092,6 +1114,8 @@ class Run:
             ),
             sampling_policy=SamplingPolicy(
                 temperature=config.sampling.temperature,
+                top_k=config.sampling.top_k,
+                top_p=config.sampling.top_p,
                 max_generation_tokens=config.sampling.max_generation_tokens,
                 max_trajectory_tokens=config.trajectory_tokens,
             ),
@@ -1299,6 +1323,8 @@ class Run:
             "groups_per_step": config.training.groups_per_step,
             "shuffle_seed": rollout.shuffle_seed,
             "temperature": config.sampling.temperature,
+            "top_k": config.sampling.top_k,
+            "top_p": config.sampling.top_p,
             "max_generation_tokens": config.sampling.max_generation_tokens,
             "max_trajectory_tokens": config.sampling.max_trajectory_tokens,
         }
@@ -2169,6 +2195,8 @@ class Run:
             ),
             sampling_policy=SamplingPolicy(
                 temperature=config.sampling.temperature if temperature is None else temperature,
+                top_k=config.sampling.top_k,
+                top_p=config.sampling.top_p,
                 max_generation_tokens=config.sampling.max_generation_tokens,
                 max_trajectory_tokens=config.trajectory_tokens,
             ),

@@ -685,6 +685,17 @@ class Sample:
     """The ``max_tokens`` the caller asked for, when the trajectory budget lowered it to ``max_tokens``.
 
     A generation that then stops on ``"length"`` reached the budget."""
+    temperature: float = 1.0
+    """The temperature the sampler used for this generation."""
+    top_k: int = -1
+    """The top-k cut-off the sampler used. A value of 0 or below keeps every token."""
+    top_p: float = 1.0
+    """The top-p cut-off the sampler used. A value of 1 keeps every token.
+
+    The sampler reports each logprob after its temperature and cut-offs, so the trainer
+    needs these three values to score the same distribution. Each is one number for the
+    whole generation. A sample built without them, such as one from before they were
+    recorded, reads as sampled at temperature 1 with no cut-off."""
 
     @property
     def prompt_input(self) -> ModelInput:
@@ -748,6 +759,14 @@ class Sample:
             or self.clamped_from <= self.max_tokens
         ):
             raise TrajectoryError("clamped_from must be a max_tokens above the one sampled with")
+        if type(self.temperature) not in (int, float) or not (
+            isfinite(self.temperature) and self.temperature >= 0
+        ):
+            raise TrajectoryError("temperature must be a finite number of at least 0")
+        if type(self.top_k) is not int:
+            raise TrajectoryError("top_k must be an integer")
+        if type(self.top_p) not in (int, float) or not 0 < self.top_p <= 1:
+            raise TrajectoryError("top_p must be a number above 0 and at most 1")
 
 
 @dataclass(frozen=True, slots=True)

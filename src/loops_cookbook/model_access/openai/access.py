@@ -390,8 +390,12 @@ def _sampling_params(request: ChatRequest, policy: SamplingPolicy) -> SamplingPa
     max_tokens = sampling.max_tokens or policy.max_generation_tokens
     if max_tokens is not None:
         params.max_tokens = max_tokens
-    if sampling.top_p is not None:
-        params.top_p = sampling.top_p
+    top_p = sampling.top_p if sampling.top_p is not None else policy.top_p
+    if top_p is not None:
+        params.top_p = top_p
+    # The OpenAI API has no top_k, so only the run's default can set it.
+    if policy.top_k is not None:
+        params.top_k = policy.top_k
     if sampling.seed is not None:
         params.seed = sampling.seed
     if sampling.stop is not None:

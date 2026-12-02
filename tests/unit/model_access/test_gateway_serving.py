@@ -84,7 +84,7 @@ async def test_a_streamed_response_arrives_whole_and_settles_after_its_terminati
 async def test_omitted_sampling_fields_take_the_runs_defaults_and_stop_replaces_the_renderers(
     gateway,
 ):
-    policy = SamplingPolicy(temperature=0.4, max_generation_tokens=12)
+    policy = SamplingPolicy(temperature=0.4, top_k=20, top_p=0.95, max_generation_tokens=12)
     access, _, sampler = attempt(gateway, sampling_policy=policy)
     openai_client, _ = await client(access)
     await openai_client.chat.completions.create(
@@ -100,7 +100,8 @@ async def test_omitted_sampling_fields_take_the_runs_defaults_and_stop_replaces_
         stop=["END"],
     )
     first, second = sampler.params
-    assert (first.temperature, first.max_tokens, first.stop) == (0.4, 12, [99])
+    assert (first.temperature, first.top_k, first.top_p) == (0.4, 20, 0.95)
+    assert (first.max_tokens, first.stop) == (12, [99])
     assert (second.temperature, second.max_tokens, second.top_p, second.seed, second.stop) == (
         0.9,
         3,
