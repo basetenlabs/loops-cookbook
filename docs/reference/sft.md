@@ -268,8 +268,8 @@ Each run writes its records to `<output_dir>/<run_name>-<time>-<id>/`:
 - `config.json` holds the config the run was given.
 - `data.json` says what the data became. It lists the rows, sequences, splits, refusals
   with their reasons, and token counts, and it holds the digest of exactly what trains.
-- `run.json` records the Loops run that the run created. A resume records its own Loops
-  run in `run-from-step-N.json`.
+- `run.json` records the Loops run that the run created, and the base checkpoint it
+  trains on, if any. A resume records its own Loops run in `run-from-step-N.json`.
 - `steps.jsonl` has one record per update.
 - `checkpoints/step-N.json` is a resume manifest. The run writes one whenever it keeps
   trainer state.
@@ -325,6 +325,10 @@ is its Adam moments and step. Use it for a fork that keeps the source run's opti
 Those moments reflect the source run's gradient scale. If the checkpoint was saved
 without them, Loops loads the weights alone. `init_from_optimizer` requires
 `init_from`, and a resume ignores both of them.
+
+To fine-tune on top of merged weights rather than `base_model`'s own, set `[model]
+base_checkpoint`. [Training](training.md#start-from-a-merged-base-checkpoint) explains
+the sources it takes and how a resume keeps to it.
 
 ## After the run
 

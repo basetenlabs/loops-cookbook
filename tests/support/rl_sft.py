@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import httpx
@@ -81,8 +82,12 @@ class LoopsService:
     It provisions ``client``; ``opened`` and ``provisioned`` keep the arguments the
     service and each training client were created with, and ``deactivated`` each run it
     ended (raising ``deactivate_error`` instead, when set). Its control plane answers
-    the run record, whose ``deployment_id`` is ``None`` for a serverless run.
+    the run record, whose ``deployment_id`` is ``None`` for a serverless run. It pins an
+    ``hf://`` base checkpoint that names no commit to commit ``pinned_commit``, as
+    Loops does.
     """
+
+    pinned_commit = "5f3e2a1"
 
     _base_url = "https://loops.test"
 
@@ -114,6 +119,13 @@ class LoopsService:
 
     def create_lora_training_client(self, **kwargs):
         self.provisioned.append(kwargs)
+        checkpoint = kwargs.get("base_checkpoint")
+        if checkpoint is not None and checkpoint.startswith("hf://"):
+            repo, _, revision = checkpoint.partition("@")
+            # Loops keeps a revision that is already a commit, and pins any other.
+            if not re.fullmatch(r"[0-9a-f]{7,40}", revision):
+                checkpoint = f"{repo}@{self.pinned_commit}"
+        self.client.base_checkpoint = checkpoint
         return self.client
 
     async def get_server_capabilities_async(self):

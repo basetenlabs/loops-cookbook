@@ -262,6 +262,14 @@ async def test_a_run_that_starts_from_other_weights_has_no_base_eval(config):
     assert eval_files(run) == ["step-1.jsonl", "step-3.jsonl", "step-4.jsonl"]
 
 
+async def test_a_run_on_a_base_checkpoint_has_no_base_eval(config):
+    """A standalone sampler would serve base_model's own weights, not the checkpoint's."""
+    run, trainer, _, _ = build(config, **{"model.base_checkpoint": "hf://acme/merged@main"})
+    assert (await asyncio.wait_for(run.execute(), 10)).ok
+    assert eval_files(run) == ["step-1.jsonl", "step-3.jsonl", "step-4.jsonl"]
+    assert all(sampler.model_path for sampler in trainer.eval_samplers)
+
+
 async def test_a_resumed_run_has_no_base_eval(config, tmp_path):
     class Resumable(MemoryTrainer):
         async def checkpoint(self, report, *, final=False, keep_sampler_weights=False):
@@ -802,9 +810,12 @@ async def test_a_stopped_run_closes_only_after_every_sets_eval_has_cleaned_up(co
     assert all(s.deactivated for s in trainer.eval_samplers)
 
 
-async def evaluate_later(config, directory, step, *, sets=("val",), only=(), **overrides):
+async def evaluate_later(
+    config, directory, step, *, sets=("val",), only=(), inject=True, **overrides
+):
     """``loops eval`` of ``step`` in run ``directory``, on fresh fakes: what it returned,
-    the trainer and the rollout runtimes by name."""
+    the trainer and the rollout runtimes by name. With ``inject`` false, ``evaluate``
+    makes its own trainer."""
     runtimes = {
         name: EpisodeRuntime(EVAL_TASKS, reward=lambda task: float(task.id == "e0"))
         for name in ("train", *sets)
@@ -822,7 +833,7 @@ async def evaluate_later(config, directory, step, *, sets=("val",), only=(), **o
         directory,
         step,
         sets=only,
-        trainer=trainer,
+        trainer=trainer if inject else None,
         runtime_factory=lambda _settings, *, context: _with(
             runtimes[context.files.path("tasks").stem], context
         ),
@@ -892,6 +903,76 @@ async def test_the_base_model_is_evaluated_after_the_fact_without_weights(config
     assert evaluated == ["val"]
     assert (tmp_path / "eval/val/base.jsonl").is_file()
     assert [s.model_path for s in trainer.eval_samplers] == [None]
+
+
+@pytest.mark.parametrize(
+    ("recorded", "configured", "refused"),
+    [
+        ({"base_checkpoint": "hf://acme/merged@0a1b2c3"}, None, True),
+        ({}, "hf://acme/merged", False),
+        (None, "hf://acme/merged", True),
+        (None, None, False),
+    ],
+    ids=[
+        "the run recorded a checkpoint the config leaves out",
+        "the run recorded none, whatever the config adds",
+        "no record, so the config decides: a checkpoint",
+        "no record, so the config decides: none",
+    ],
+)
+async def test_whether_a_run_has_a_base_model_to_evaluate_after_the_fact_is_the_runs_record(
+    config, tmp_path, recorded, configured, refused
+):
+    """The base eval serves base_model's own weights, which only a run on them trained on."""
+    if recorded is not None:
+        (tmp_path / "run.json").write_text(json.dumps({"run_id": "run-1", **recorded}))
+    overrides = {"model.base_checkpoint": configured} if configured else {}
+    if refused:
+        with pytest.raises(ValueError, match="no base eval for .* trains on base checkpoint"):
+            await evaluate_later(config, tmp_path, -1, **overrides)
+    else:
+        evaluated, _, _ = await evaluate_later(config, tmp_path, -1, **overrides)
+        assert evaluated == ["val"]
+
+
+def trainer_state_at(directory, step, **manifest):
+    (directory / "checkpoints").mkdir(parents=True)
+    (directory / f"checkpoints/step-{step}.json").write_text(
+        json.dumps({"trainer_state_path": f"bt://loops:womx17q/weights/step-{step}", **manifest})
+    )
+
+
+async def test_trainer_state_is_evaluated_on_the_commit_its_manifest_pinned(
+    config, tmp_path, monkeypatch
+):
+    """``@main`` may have moved since the run saved the state, which was trained on the
+    commit Loops pinned then."""
+    trainer_state_at(tmp_path, 29, base_checkpoint="hf://acme/merged@0a1b2c3")
+    made = []
+
+    def trainer(config, resume_from=None, *, base_checkpoint=None):
+        made.append(base_checkpoint)
+        return MemoryTrainer()
+
+    monkeypatch.setattr(recipe, "Trainer", trainer)
+    evaluated, _, _ = await evaluate_later(
+        config, tmp_path, 29, inject=False, **{"model.base_checkpoint": "hf://acme/merged@main"}
+    )
+    assert evaluated == ["val"]
+    assert made == ["hf://acme/merged@0a1b2c3"]
+
+
+@pytest.mark.parametrize(
+    "configured", [None, "hf://acme/other"], ids=["no checkpoint", "another checkpoint"]
+)
+async def test_trainer_state_is_not_evaluated_on_a_base_it_was_not_trained_on(
+    config, tmp_path, monkeypatch, configured
+):
+    trainer_state_at(tmp_path, 29, base_checkpoint="hf://acme/merged@0a1b2c3")
+    monkeypatch.setattr(recipe, "Trainer", lambda *_args, **_kwargs: pytest.fail("provisioned"))
+    overrides = {"model.base_checkpoint": configured} if configured else {}
+    with pytest.raises(ValueError, match="trained on base checkpoint hf://acme/merged@0a1b2c3"):
+        await evaluate_later(config, tmp_path, 29, inject=False, **overrides)
 
 
 async def test_only_the_sets_named_are_evaluated_after_the_fact(config, tmp_path):

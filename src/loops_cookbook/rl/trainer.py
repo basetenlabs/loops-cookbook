@@ -51,6 +51,8 @@ class TrainerPort(Protocol):
     def policy_version(self) -> int: ...
     @property
     def serverless(self) -> bool: ...
+    @property
+    def base_checkpoint(self) -> str | None: ...
     async def start(self) -> SamplingClient: ...
     async def accumulate(self, rows: list[TrainingRow]) -> None: ...
     async def commit(
@@ -186,11 +188,18 @@ class RoutesRequired(RuntimeError):
 class Trainer(LoopsTrainer):
     """One Loops run, which is a LoRA trainer and its paired sampler."""
 
-    def __init__(self, config: Config, resume_from: str | None = None) -> None:
+    def __init__(
+        self,
+        config: Config,
+        resume_from: str | None = None,
+        *,
+        base_checkpoint: str | None = None,
+    ) -> None:
         """Set up the trainer without provisioning it.
 
         ``resume_from`` is the remote trainer state that a checkpoint manifest names. A
         fresh run starts from the weights ``[training] init_from`` names, if it names any.
+        ``base_checkpoint`` is the base checkpoint that the manifest recorded.
         """
         super().__init__(
             model=config.model,
@@ -199,6 +208,7 @@ class Trainer(LoopsTrainer):
             resume_from=resume_from,
             init_from=config.training.init_from,
             init_from_optimizer=config.training.init_from_optimizer,
+            base_checkpoint=base_checkpoint,
         )
         self.config = config
         self._custom_loss = load_custom_loss(config.training)

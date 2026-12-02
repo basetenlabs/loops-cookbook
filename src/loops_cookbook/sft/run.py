@@ -766,7 +766,12 @@ class Run:
             await self.trainer.start()
             if run_id := self._loops_run_id():
                 logger.info("Loops run %s: %s", run_id, self.loops_url)
-                record_identity(self.out, run_id, name=self._record("run"))
+                record_identity(
+                    self.out,
+                    run_id,
+                    name=self._record("run"),
+                    base_checkpoint=self.trainer.base_checkpoint,
+                )
 
             async def evaluate(at: int) -> dict[str, float]:
                 if not validation:
@@ -869,6 +874,7 @@ class Run:
             schedule=schedule.contract(),
             run_id=self.run_id,
             run_directory=str(self.out),
+            base_checkpoint=self.trainer.base_checkpoint,
             seq=self._manifest_order.next(),
         ).write(self.out, step)
 

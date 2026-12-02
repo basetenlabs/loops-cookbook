@@ -18,6 +18,7 @@ from loops_cookbook.settings import (
     ModelSettings,
     OutputSettings,
     Section,
+    refuse_base_checkpoint_conflicts,
 )
 from loops_cookbook.settings import TrainingSettings as _TrainingSettings
 from loops_cookbook.sft.data import Format
@@ -133,3 +134,8 @@ class Config(Section):
     eval: EvalSettings = Field(description="When validation NLL is scored.")
     compute: ComputeSettings = Field(description="Where the run executes.")
     output: OutputSettings = Field(description="What the run leaves behind.")
+
+    @model_validator(mode="after")
+    def _base_checkpoint_needs_dedicated_capacity(self) -> Self:
+        refuse_base_checkpoint_conflicts(self.model, self.compute)
+        return self

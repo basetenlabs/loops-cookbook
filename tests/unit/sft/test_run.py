@@ -647,6 +647,56 @@ async def test_a_resume_records_its_own_loops_run_beside_the_first(sft_config, m
     assert json.loads((resumed.out / "run-from-step-2.json").read_text())["run_id"] == "loops-run-1"
 
 
+PINNED = "hf://acme/merged@5f3e2a1"
+
+
+async def test_a_run_records_the_base_checkpoint_it_trains_on_for_a_resume(sft_config):
+    config = sft_config(
+        model={"base_checkpoint": "hf://acme/merged@main"}, training={"max_steps": 3}
+    )
+    run, _ = run_with(config, FakeTrainer(base_checkpoint=PINNED))
+    await run.execute()
+    assert json.loads((run.out / "run.json").read_text())["base_checkpoint"] == PINNED
+    assert Manifest.read(manifest_path(run.out, 2)).base_checkpoint == PINNED
+
+
+async def test_a_resume_trains_on_the_base_checkpoint_its_run_recorded(sft_config):
+    first, _ = run_with(
+        sft_config(model={"base_checkpoint": "hf://acme/merged@main"}, training={"max_steps": 3}),
+        FakeTrainer(base_checkpoint=PINNED),
+    )
+    await first.execute()
+    resumed = recipe.assemble(
+        sft_config(
+            model={"base_checkpoint": "hf://acme/merged@main"},
+            training={"max_steps": 4, "resume_from": str(manifest_path(first.out, 2))},
+        )
+    )
+    assert resumed.trainer.base_checkpoint == PINNED
+
+
+@pytest.mark.parametrize(
+    ("first", "then"),
+    [(PINNED, None), (None, "hf://acme/merged"), (PINNED, "hf://acme/other")],
+    ids=["dropped", "added", "changed"],
+)
+async def test_a_resume_on_another_base_checkpoint_is_refused(sft_config, first, then):
+    """The saved adapter was trained on the first run's base, so it means nothing on another."""
+    run, _ = run_with(
+        sft_config(model={"base_checkpoint": first}, training={"max_steps": 3}),
+        FakeTrainer(base_checkpoint=first),
+    )
+    await run.execute()
+    config = sft_config(
+        model={"base_checkpoint": then},
+        training={"max_steps": 4, "resume_from": str(manifest_path(run.out, 2))},
+    )
+    with pytest.raises(ValueError, match="the checkpoint's weights were trained on"):
+        recipe.assemble(config)
+    with pytest.raises(ValueError, match="the checkpoint's weights were trained on"):
+        await recipe.check(config)
+
+
 async def test_fields_outside_the_contract_are_reported_not_trained(sft_config):
     rows = [{**chat_row((f"q{i}", f"a{i}")), "id": i} for i in range(4)]
     run, _ = run_with(sft_config(rows=rows, training={"epochs": 1}))

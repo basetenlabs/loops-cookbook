@@ -947,6 +947,11 @@ class Config(_Section):
         return _refuse_renamed_runtime(data, "")
 
     @model_validator(mode="after")
+    def _base_checkpoint_needs_dedicated_capacity(self) -> Self:
+        settings.refuse_base_checkpoint_conflicts(self.model, self.compute)
+        return self
+
+    @model_validator(mode="after")
     def _trajectory_fits_the_trainer(self) -> Self:
         # The cap and max_seq_len are two halves of one decision. The cap is how much
         # you want the agent to build, and max_seq_len is how much room the trainer was

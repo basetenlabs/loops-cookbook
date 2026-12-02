@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from baseten.loops import WeightsAuth
 from baseten.loops.models import Datum, ModelInput, TensorData
 from support.builders import make_config, make_rollout, make_sample
 from support.fakes import FakeClient, Future
@@ -32,7 +33,7 @@ class Recipe:
         self.name = name
         self._tmp_path = tmp_path
 
-    def trainer(self, client=None, *, resume_from=None, **sections):
+    def trainer(self, client=None, *, resume_from=None, base_checkpoint=None, **sections):
         if self.name == "rl":
             config = make_config(
                 **{
@@ -41,9 +42,11 @@ class Recipe:
                     for key, value in overrides.items()
                 }
             )
-            trainer = rl.Trainer(config, resume_from)
+            trainer = rl.Trainer(config, resume_from, base_checkpoint=base_checkpoint)
         else:
-            trainer = sft.Trainer(sft_config(self._tmp_path, **sections), resume_from)
+            trainer = sft.Trainer(
+                sft_config(self._tmp_path, **sections), resume_from, base_checkpoint=base_checkpoint
+            )
         if client is not None:
             trainer.client = client
         return trainer
@@ -133,6 +136,47 @@ async def test_compute_and_seed_settings_reach_provisioning(
     [call] = loops_service.provisioned
     assert {key: call[key] for key in provisioned} == provisioned
     assert call["with_sampler"] == (recipe.name == "rl")
+
+
+async def test_a_run_starts_on_base_model_weights_unless_the_config_names_a_checkpoint(
+    recipe, loops_service
+):
+    trainer = recipe.trainer()
+    await trainer.start()
+    [call] = loops_service.provisioned
+    assert (call["base_checkpoint"], call["base_checkpoint_auth"]) == (None, None)
+    assert trainer.base_checkpoint is None
+
+
+async def test_a_base_checkpoint_and_the_secret_that_reads_it_reach_provisioning(
+    recipe, loops_service
+):
+    """The config names the team secret, and Loops reads the checkpoint with it."""
+    trainer = recipe.trainer(
+        model={"base_checkpoint": "hf://acme/merged@main", "base_checkpoint_secret": "hf_read"}
+    )
+    await trainer.start()
+    [call] = loops_service.provisioned
+    assert call["base_checkpoint"] == "hf://acme/merged@main"
+    assert call["base_checkpoint_auth"] == WeightsAuth(
+        auth_method="CUSTOM_SECRET", auth_secret_name="hf_read"
+    )
+    # The run reports the commit Loops pinned, which a resume must train on again.
+    assert trainer.base_checkpoint == "hf://acme/merged@5f3e2a1"
+
+
+async def test_a_resume_trains_on_the_commit_its_run_recorded_not_the_newest(recipe, loops_service):
+    """``@main`` may have moved since the run started, and the saved adapter was trained
+    on the commit Loops pinned then."""
+    trainer = recipe.trainer(
+        resume_from=RESUME_FROM,
+        base_checkpoint="hf://acme/merged@0a1b2c3",
+        model={"base_checkpoint": "hf://acme/merged@main"},
+    )
+    await trainer.start()
+    [call] = loops_service.provisioned
+    assert call["base_checkpoint"] == "hf://acme/merged@0a1b2c3"
+    assert trainer.base_checkpoint == "hf://acme/merged@0a1b2c3"
 
 
 @pytest.mark.parametrize(

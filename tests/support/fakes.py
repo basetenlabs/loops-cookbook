@@ -121,6 +121,7 @@ def scored_like_sampler(data):
 
 class FakeClient:
     run_id = "run-1"
+    base_checkpoint = None
 
     def __init__(self):
         self.fb_calls: list[int] = []
@@ -182,6 +183,8 @@ class FakeClient:
 
 
 class MemoryTrainer:
+    base_checkpoint = None
+
     def __init__(self):
         self.policy_version = self.resumed_step = 0
         self.sampler = self
