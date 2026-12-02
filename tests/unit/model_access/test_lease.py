@@ -252,6 +252,20 @@ async def test_a_recording_sampler_is_never_sent_an_image_prompt(records):
         assert len(sampler.requests) == 1 and said == []
 
 
+@pytest.mark.parametrize(
+    "capture", [{}, {"score_centering_samples": 8}, {"score_centering_top_k": 128}]
+)
+async def test_every_generation_asks_for_the_runs_score_capture(capture):
+    """Score capture is independent of route capture, which follows router replay alone."""
+    sampler = Sampler()
+    attempt, _, _ = lease(sampler, score_capture=capture)
+    await attempt.generate("main", prompt(), PARAMS, conversation_id="c")
+    await attempt.generate("main", prompt(2), PARAMS, conversation_id="d")
+    for request in sampler.requests:
+        assert {key: request[key] for key in request if key.startswith("score_")} == capture
+        assert request["include_routed_experts"] is False
+
+
 async def test_a_recording_sampler_still_samples_text_and_keeps_its_record():
     class Recording(Sampler):
         async def sample_async(self, prompt, **kwargs):

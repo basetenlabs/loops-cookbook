@@ -34,7 +34,7 @@ These settings say where episodes come from. They name the rollout runtime facto
 | `openai` | table | `None` | Settings for the Chat Completions gateway. They apply only when the model access is openai_http. |
 | `config` | table | empty | The rollout runtime's own settings. The cookbook hands them to the factory unchanged. |
 | `files` | table | empty | Files the rollout runtime may resolve, as alias = path. A path in this file is relative to this config file. A path passed as a command-line flag is relative to the shell's working directory. |
-| `has_images` | boolean | `False` | Whether the agent's prompts carry images. When it is false, the run refuses every request that has an image. When it is true, loops check renders a probe image through every renderer. Loops can't record an image prompt, so router replay needs this to be false. |
+| `has_images` | boolean | `False` | Whether the agent's prompts carry images. When it is false, the run refuses every request that has an image. When it is true, loops check renders a probe image through every renderer. Loops can't record an image prompt, so router replay and score_centered_reinforce need this to be false. |
 
 ## `[rollout_runtime.openai]`
 
@@ -93,9 +93,10 @@ These settings configure the optimizer, the batch, and what data is acceptable t
 | `group_size` | integer, ≥ 2 | *required* | The number of rollouts sampled for each task's group. |
 | `max_group_losses` | integer, ≥ 0 | *required* | How many rollouts a group may lose and still train. It is a tolerance rather than a minimum, so it keeps its meaning when group_size changes. |
 | `groups_per_step` | integer, ≥ 1 | *required* | The number of groups in each optimizer update. |
-| `loss_fn` | `importance_sampling` \| `ppo` \| `cispo` \| `dro` \| `dppo` \| `custom` | *required* | The loss that forward_backward computes. Name one of Loops' built-in losses, or custom for your own loss from [training.custom_loss], which runs through forward_backward_custom. |
-| `loss_fn_config` | table | empty | The built-in loss's settings, which the cookbook hands to Loops as they are. A key left unset keeps Loops' default. Each loss's settings follow, with defaults in parentheses. importance_sampling takes no settings. ppo takes clip_low_threshold (0.8), clip_high_threshold (1.2). cispo takes clip_low_threshold (0.8), clip_high_threshold (1.2). dro takes beta (0.05). dppo takes dppo_mask_high (0.2), dppo_mask_low (0.2), adv_tau (1), kl_tau (0.001). |
+| `loss_fn` | `importance_sampling` \| `ppo` \| `cispo` \| `dro` \| `dppo` \| `score_centered_reinforce` \| `custom` | *required* | The loss that forward_backward computes. Name one of Loops' built-in losses, or custom for your own loss from [training.custom_loss], which runs through forward_backward_custom. score_centered_reinforce also reads [training.score_centering]. |
+| `loss_fn_config` | table | empty | The built-in loss's settings, which the cookbook hands to Loops as they are. A key left unset keeps Loops' default. Each loss's settings follow, with defaults in parentheses. importance_sampling takes no settings. ppo takes clip_low_threshold (0.8), clip_high_threshold (1.2). cispo takes clip_low_threshold (0.8), clip_high_threshold (1.2). dro takes beta (0.05). dppo takes dppo_mask_high (0.2), dppo_mask_low (0.2), adv_tau (1), kl_tau (0.001). score_centered_reinforce takes kl_coeff (0), kl_estimator (k1). |
 | `custom_loss` | table | `None` | Your own loss. It is required when loss_fn = "custom". |
+| `score_centering` | table | `None` | What the sampler captures for score-centered REINFORCE. It is filled in with its defaults when loss_fn = "score_centered_reinforce", and refused with any other loss. |
 | `loss_aggregation` | `sum` \| `token_mean` \| `fixed_budget` \| `task_mean` | `"sum"` | How the built-in loss is reduced over a complete optimizer update. sum is Loops' default, and it divides by nothing. token_mean divides by the update's action tokens that have a nonzero advantage. fixed_budget divides by group_size * groups_per_step * loss_token_budget. task_mean averages the task groups' means over action tokens. A custom loss reduces inside its own function and keeps sum. |
 | `loss_token_budget` | integer, ≥ 1 | `None` | The action-token budget for one whole episode, across all its turns, that fixed_budget aggregation divides by. It is required with loss_aggregation = fixed_budget and refused with any other. It is a normalization constant, not a generation limit. |
 | `router_replay` | boolean | `False` | Whether to replay the expert routes of eligible batches, which is router replay (R3). It is off by default. |
@@ -110,6 +111,13 @@ These settings configure the optimizer, the batch, and what data is acceptable t
 | --- | --- | --- | --- |
 | `factory` | string | *required* | The loss factory, as module:callable, such as a module beside this config file. The factory takes this table's config and returns the loss function that forward_backward_custom runs. A custom loss needs the custom-loss extra. |
 | `config` | table | empty | The loss's own settings. The cookbook hands them to the factory unchanged. |
+
+## `[training.score_centering]`
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `samples` | integer, ≥ 1, ≤ 64 | `None` | The number of independent draws that the sampler captures from its distribution at each generated token. Set this or capture_top_k, but not both. |
+| `capture_top_k` | integer, ≥ 1, ≤ 256 | `None` | The number of most likely tokens whose probabilities the sampler captures at each generated token. The trainer models the rest of the distribution. The capture never truncates what the policy samples. Set this or samples, but not both. When neither is set, it is 128. |
 
 ## `[rollout]`
 

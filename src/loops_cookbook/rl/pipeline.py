@@ -34,6 +34,7 @@ from loops_cookbook.cancellation import outlast
 from loops_cookbook.evidence import JsonValue, Rollout, TaskRef
 from loops_cookbook.llm.transcript import SealedTranscript
 from loops_cookbook.rl.config import Config
+from loops_cookbook.rl.grpo import trains_with_scores
 from loops_cookbook.rl.metrics import DurationSummary
 from loops_cookbook.runtime.api import (
     GroupGrader,
@@ -165,6 +166,10 @@ class Group:
         if not self.transcripts:
             return list(self.members)
         return [replace(member, reward=None) for member in self.members]
+
+
+def _trains(rollout: Rollout) -> bool:
+    return rollout.trains
 
 
 # These drops mean the group can't train, and they extend the unusable-groups streak.
@@ -790,10 +795,23 @@ class Pipeline:
         if len(set(rewards)) == 1:
             return Discard.NO_VARIANCE
         # Rollouts whose agent discarded every generation count in the baseline, but
-        # they train nothing. The group needs a member that trains with an advantage.
-        # This baseline is computed exactly as grpo.advantages computes it.
+        # they train nothing. So do rollouts that score-centered REINFORCE can't train,
+        # because the sampler didn't record their generations. The group needs a
+        # member that trains with an advantage. This baseline is computed exactly as
+        # grpo.advantages computes it.
         mean = fmean(r for r in rewards if r is not None)
-        if not any(r.trains and r.reward != mean for r in group.members):
+        trains = trains_with_scores if self._training.score_centered else _trains
+        if not any(trains(r) and r.reward != mean for r in group.members):
+            if self._training.score_centered and any(
+                r.trains and r.reward != mean for r in group.members
+            ):
+                logger.warning(
+                    "Group %s can't train, because the sampler didn't record the "
+                    "generations of any member with an advantage, and "
+                    "score_centered_reinforce needs those records. It is dropped as %s.",
+                    group.group_id,
+                    Discard.NOTHING_TO_TRAIN.value,
+                )
             return Discard.NOTHING_TO_TRAIN
         return None
 

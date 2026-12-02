@@ -107,7 +107,9 @@ recorded, the cookbook strips the provenance from all of them, and
 Loops records text prompts only. A rollout runtime whose prompts carry images sets
 `[rollout_runtime] has_images = true`. A run without that setting refuses every request
 that has an image. `loops check` refuses `has_images = true` together with
-`router_replay = true`.
+`router_replay = true`, and together with the
+[score-centered REINFORCE](#score-centered-reinforce) loss, which records every
+generation too.
 
 ## Groups, advantages, and what gets skipped
 
@@ -125,7 +127,9 @@ in this order:
 4. It rejects the group as `nothing_to_train` if every remaining rollout with a nonzero
    advantage trains nothing, because its agent discarded every generation. These
    rollouts still count in the group's mean reward, and
-   `trajectory/untrained_rollouts` counts them at each update.
+   `trajectory/untrained_rollouts` counts them at each update. With
+   [score-centered REINFORCE](#score-centered-reinforce), a rollout also trains nothing
+   when the sampler didn't record any of its training rows.
 
 A rollout runtime can have a group grader, which scores a whole group in one call. An
 `Episode` that defines `grade_group()` has one. The group grader runs between the size
@@ -518,11 +522,15 @@ action token contributes to the optimizer update.
   | `ppo`, `cispo` | `clip_low_threshold` (0.8) and `clip_high_threshold` (1.2). The ratio is clipped to [low, high]. |
   | `dro` | `beta` (0.05) is the weight of the `log_ratio²` penalty. |
   | `dppo` | `dppo_mask_high` (0.2), `dppo_mask_low` (0.2), `adv_tau` (1.0) and `kl_tau` (0.001). |
+  | `score_centered_reinforce` | `kl_coeff` (0) is the weight of a KL penalty. `kl_estimator` ("k1") is the only estimator Loops supports. |
 
   `loops check` holds each key to the bounds that the Loops trainer applies. It also
   refuses a key that the loss doesn't take, which the trainer would otherwise ignore.
   Loops also has `dpo`, which trains on pairs against a reference, and
   `cross_entropy`, which is for SFT. They train other kinds of data.
+- `score_centered_reinforce` is Loops' score-centered REINFORCE loss. It reads what the
+  sampler captured for every generation, which `[training.score_centering]` sets.
+  [Score-centered REINFORCE](#score-centered-reinforce) explains it.
 - `custom` runs your own loss through Loops' `forward_backward_custom`. In
   `[training.custom_loss]`, name a `factory` as `module:callable` and give its
   `config`. A module beside the config is importable. The cookbook hands `config` to
@@ -613,6 +621,94 @@ The trainer reports `train/mismatch_cutoff_forced_rate` with a built-in loss. It
 share of sampled tokens that the trainer's own cut-off would have dropped. The trainer
 keeps those tokens anyway, and the rate should stay well under 1%. A higher rate means
 the sampler and the trainer disagree about which tokens the cut-off keeps.
+
+### Score-centered REINFORCE
+
+Score-centered REINFORCE is a policy-gradient loss that Loops computes. At each
+generated token, it subtracts the sampler's expected score from the token's own score.
+When the trainer's policy still matches the sampler's, that subtraction adds nothing,
+and the loss is plain REINFORCE. Once the trainer has moved on, a generation was
+sampled from an older policy. Part of its gradient then comes only from that gap, and
+the subtraction removes it. Unlike `cispo`, the loss has no importance ratio to clip.
+So it suits runs that train further off policy, such as a larger
+`[training].max_steps_off_policy`. Use it also when you want a KL penalty from the
+sampler to the trainer.
+
+The trainer reports no `train/mismatch_*` metrics for this loss. Watch
+`mismatch/abs_logprob_diff`, which the cookbook measures itself.
+
+The loss needs evidence about the sampler's distribution at every generated token. The
+sampler captures that evidence when it samples. By default, it captures the
+probabilities of the 128 most likely tokens, so this is all a run needs:
+
+```toml
+[training]
+loss_fn = "score_centered_reinforce"
+loss_fn_config = { kl_coeff = 0.0 }
+```
+
+To capture something else, set one of the two capture modes in
+`[training.score_centering]`:
+
+- `samples` captures that many independent draws from the sampler's distribution at
+  each generated token, from 1 to 64. The trainer averages their scores, which is an
+  unbiased estimate of the expected score.
+- `capture_top_k` captures the probabilities of that many most likely tokens, from 1
+  to 256. The trainer models the rest of the distribution in proportion to its own
+  probabilities, so the estimate is approximate. The setting doesn't truncate what the
+  policy samples. That is the job of `[sampling].top_k`, which is a separate setting.
+
+The default of 128 comes from
+[Score Centering Stabilizes Off-policy Reinforcement Learning](https://arxiv.org/abs/2609.20807).
+In that paper, the 128 most likely tokens held more than 99.9% of the sampler's
+probability in almost every setting. Capturing 32 or 128 tokens trained as well as
+centering over the full vocabulary. Choose `samples` when the distribution is flat,
+because then no small set of tokens holds most of the probability. When you also sample with a `top_k` cut-off, set `capture_top_k`
+to at least that value. The capture then covers every token the sampler could draw, so
+the estimate is exact.
+[examples/sat/train_score_centered.toml](../../examples/sat/train_score_centered.toml)
+trains the SAT example with this loss.
+
+With this loss, the run works differently from the other built-in losses in these ways:
+
+- The sampler records every training generation, as it does for
+  [router replay](#from-a-rollout-to-training-rows). Every training sample request also
+  asks for the capture mode you chose. Route capture still follows `router_replay`
+  alone. Eval samplers record nothing, because nothing an eval samples trains.
+- Loops runs the trainers of some mixture-of-experts models with router replay always
+  on. Such a trainer replays the routes of every row that carries provenance, and this
+  loss always sends provenance. So on those models, this loss needs
+  `router_replay = true`. Otherwise the trainer refuses the first step, and the run
+  fails with a message that says to set it. On a dense model, leave `router_replay`
+  off.
+- Every row keeps its token provenance, which names the recorded generation of each
+  position. The trainer reads the captured evidence through it.
+- Every generation in a row gets its sampler logprobs, including generations from
+  producers that don't train. The trainer checks them against what the sampler
+  captured. Only the actions keep an advantage.
+- When `kl_coeff` is above 0, each row also carries `kl_weights`. The weight is 1 at
+  each action and 0 everywhere else, because the loss sums over tokens and the
+  advantages are unscaled.
+
+The trainer refuses a whole `forward_backward` call if any row lacks the sampler's
+record of one of its generations. So before the run submits a batch, it drops each such
+row, logs a warning that names the rollout and the generations, and counts the row in
+`score_centering/unscored_datums`. The rollout still counts in its group's mean reward.
+If no member of a group with a nonzero advantage has a row left, the cookbook rejects
+the group as `nothing_to_train`.
+
+`loops check` refuses these combinations, because the trainer would refuse them or
+compute something else:
+
+- It refuses a `loss_aggregation` other than `sum`. The trainer accepts the others,
+  but they compute something else. With `token_mean`, the trainer divides this loss by
+  a different token count from the one the cookbook assumes. The cookbook applies the
+  other aggregations by scaling the advantages, which doesn't scale the KL penalty.
+- It refuses `has_images = true`, because Loops can't record an image prompt.
+- It refuses a `[training.score_centering]` table that sets both modes, and the table
+  with any other loss.
+- It refuses the loss when the installed `baseten-loops` is older than 0.37, which can't
+  ask the sampler for the evidence.
 
 ### Loss aggregation
 
@@ -805,6 +901,7 @@ to Weights & Biases (W&B). The metrics come in these families:
 | `trace/unwritten_samples`, `trace/unwritten_transcripts` | Trace records that could not be written. The run logs a failed write, and it never fails the attempt. |
 | `rollout/*` | Your agent's own metrics, as described below. |
 | `r3/*` | Router replay. `r3/routed_datums` counts the rows replayed, and `r3/unrecorded_datums` counts the rows that took a batch off replay. |
+| `score_centering/*` | Score-centered REINFORCE. `score_centering/unscored_datums` counts the rows dropped because the sampler didn't record one of their generations. |
 | `pipeline/*`, `groups/*`, `progress/*`, `retried/*`, `attempts/live`, `pipeline_calls/*` | The state of the pipeline. |
 
 `train/mismatch_kl` measures how much the sampler and the trainer disagree. The run
@@ -873,7 +970,7 @@ This table groups the settings by what they control:
 | Batch shape | `group_size`, `max_group_losses`, `groups_per_step` |
 | Task order | `shuffle_seed` |
 | Optimizer | `learning_rate`, `grad_clip_norm`, `adam_epsilon`, `adam_beta1`, `adam_beta2`, `weight_decay`, `router_replay`, `lora_rank`, `max_seq_len`, `[training] seed` |
-| The loss | `loss_fn`, `loss_fn_config`, `[training.custom_loss]` |
+| The loss | `loss_fn`, `loss_fn_config`, `[training.custom_loss]`, `[training.score_centering]` |
 | Loss reduction | `loss_aggregation`, `loss_token_budget` |
 | How long it runs | `max_steps`, `max_consecutive_unusable_groups`, `max_consecutive_rollout_failures` |
 | Concurrency | `max_concurrent_rollouts`, `max_concurrent_verifiers`, `max_concurrent_provisioning`, `prestart_allowance` |

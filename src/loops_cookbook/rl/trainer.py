@@ -10,6 +10,7 @@ from time import monotonic
 from typing import Protocol
 
 from baseten.loops.models import Datum, TensorData
+from baseten.loops.promise_client import RemoteOpError
 from baseten.loops.sampling_client import SamplingClient
 
 from loops_cookbook.rl.aggregation import (
@@ -178,6 +179,10 @@ class StepReport:
         return out
 
 
+class RoutesRequired(RuntimeError):
+    """The trainer replays expert routes for score centering, and the sampler captured none."""
+
+
 class Trainer(LoopsTrainer):
     """One Loops run, which is a LoRA trainer and its paired sampler."""
 
@@ -222,11 +227,11 @@ class Trainer(LoopsTrainer):
         )
         self.resumed_step = await self._restore()
         # Publish before any rollout, so that a known version serves the first sample
-        # instead of whatever the sampler happened to hold. Router replay names the
-        # sampler's record of each generation, so a run that replays has every sample
-        # recorded.
+        # instead of whatever the sampler happened to hold. Router replay and score
+        # centering name the sampler's record of each generation, so a run that uses
+        # either has every sample recorded.
         self.sampler = await client.save_weights_and_get_sampling_client_async(
-            name="default", record_stability_info=self.config.training.router_replay
+            name="default", record_stability_info=self.config.training.records_generations
         )
         self.sampler_version = self._version
         logger.info("Published initial adapter at policy version %d", self._version)
@@ -319,7 +324,8 @@ class Trainer(LoopsTrainer):
                 "normalize_sampling_inputs first."
             )
         routed = all(row.routed for row in rows)
-        if any(row.routed for row in rows) and not (routed and self.config.training.router_replay):
+        training = self.config.training
+        if any(row.routed for row in rows) and not (routed and training.records_generations):
             raise ValueError(
                 "the batch's provenance is not normalized. Pass it through "
                 "normalize_batch_provenance(enabled=[training] router_replay) first."
@@ -330,7 +336,6 @@ class Trainer(LoopsTrainer):
             )
         self._window_routed = routed
         started = monotonic()
-        training = self.config.training
         if training.loss_fn == "custom":
             # It was loaded from these settings, which require it with a custom loss_fn.
             assert self._custom_loss is not None
@@ -340,12 +345,24 @@ class Trainer(LoopsTrainer):
             mismatch, server_metrics = None, {}
         else:
             averaged = trainer_averages(training)
-            future = await self.client.forward_backward_async(
-                datums,
-                training.loss_fn,
-                {**training.loss_fn_config, **token_normalization(averaged)},
-            )
-            result = await future.result_async()
+            try:
+                future = await self.client.forward_backward_async(
+                    datums,
+                    training.loss_fn,
+                    {**training.loss_fn_config, **token_normalization(averaged)},
+                )
+                result = await future.result_async()
+            except RemoteOpError as error:
+                # Some mixture-of-experts trainers replay routes for any batch with
+                # provenance, and this loss always sends it. Without router replay,
+                # the sampler captured no routes, so the trainer refuses.
+                replay_refused = error.error_class == "RouterReplayRefusedError"
+                if training.score_centered and not training.router_replay and replay_refused:
+                    raise RoutesRequired(
+                        "this model's trainer replays expert routes for "
+                        "score_centered_reinforce. Set [training] router_replay = true."
+                    ) from error
+                raise
             check_token_normalization(result.metrics, averaged)
             loss, loss_metrics = result.loss, {}
             scores = self._action_scores(rows, result.loss_fn_outputs)
@@ -478,7 +495,7 @@ class Trainer(LoopsTrainer):
         # read the new handle at their next generation.
         started = monotonic()
         self.sampler = await self.client.save_weights_and_get_sampling_client_async(
-            record_stability_info=self.config.training.router_replay
+            record_stability_info=self.config.training.records_generations
         )
         self.sampler_version = after
         self._timings["publication"] = monotonic() - started

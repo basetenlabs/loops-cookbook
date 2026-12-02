@@ -250,6 +250,57 @@ def chain_provenance(chain: Sequence[Sample]) -> tuple[Spans, Spans] | None:
     return inputs, targets
 
 
+def recorded(chain: Sequence[Sample]) -> bool:
+    """Return whether the sampler recorded every generation in a chain."""
+    return all(sample.sequence_id is not None for sample in chain)
+
+
+def trains_with_scores(rollout: Rollout) -> bool:
+    """Return whether score-centered REINFORCE can train on any of a rollout's rows.
+
+    The loss reads the sampler's record of every generation in a row, so a row with an
+    unrecorded generation can't train. A rollout with no row left is a baseline only,
+    like a rollout whose agent discarded every generation.
+    """
+    if not rollout.trains:
+        return False
+    if all(sample.sequence_id is not None for sample in rollout.samples):
+        return True
+    return any(
+        recorded(chain) and any(sample.trainable for sample in chain) for chain in rollout.chains
+    )
+
+
+def with_score_centering_inputs(
+    row: TrainingRow, chain: Sequence[Sample], *, kl_weights: bool
+) -> TrainingRow:
+    """Add what score-centered REINFORCE reads to the row that ``chain`` built.
+
+    The trainer checks the logprobs at every sampled target against the sampler's
+    record, including the targets of generations that don't train. So each of the
+    chain's generations gets its sampler logprobs, and only the actions keep an
+    advantage. With a KL penalty, the trainer also needs ``kl_weights``. The loss sums
+    over tokens and the advantages are unscaled, so each action weighs 1 and every other
+    target weighs 0.
+    """
+    # The sampling inputs stay as _row wrote them, neutral off the actions. The trainer
+    # compares an untrained generation's logprobs with its record as plain numbers, and
+    # with no advantage and no KL weight that position never enters the loss.
+    inputs = row.datum.loss_fn_inputs
+    length = len(inputs["target_tokens"].data)
+    logprobs = list(inputs["logprobs"].data)
+    for sample in chain:
+        start = len(sample.prompt_ids) - 1
+        logprobs[start : start + len(sample.completion_ids)] = sample.logprobs
+    added = {"logprobs": TensorData(data=logprobs, dtype="float32", shape=[length])}
+    if kl_weights:
+        weights = [0.0] * length
+        for start, stop in row.actions:
+            weights[start:stop] = [1.0] * (stop - start)
+        added["kl_weights"] = TensorData(data=weights, dtype="float32", shape=[length])
+    return row.with_datum(row.datum.model_copy(update={"loss_fn_inputs": {**inputs, **added}}))
+
+
 def without_provenance(row: TrainingRow) -> TrainingRow:
     if not row.routed:
         return row
