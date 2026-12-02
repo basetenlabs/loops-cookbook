@@ -49,6 +49,11 @@ LEARNING_RATE_DESCRIPTION = (
 )
 
 
+# Loops keeps a checkpoint for one hour to ten 365-day years, both inclusive, or indefinitely.
+MIN_CHECKPOINT_TTL_SECONDS = 60 * 60
+MAX_CHECKPOINT_TTL_SECONDS = 10 * 365 * 24 * 60 * 60
+
+
 class Section(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
@@ -219,8 +224,24 @@ class OutputSettings(Section):
     checkpoint_ttl_seconds: int = Field(
         ge=0,
         description="How long Loops keeps each remote checkpoint, in seconds. 0 keeps "
-        "checkpoints indefinitely.",
+        f"checkpoints indefinitely. Any other value must be at least {MIN_CHECKPOINT_TTL_SECONDS}, "
+        f"which is one hour, and at most {MAX_CHECKPOINT_TTL_SECONDS}, which is ten 365-day "
+        "years. Loops refuses to save a checkpoint with a retention outside that range.",
     )
+
+    @field_validator("checkpoint_ttl_seconds")
+    @classmethod
+    def _ttl_is_one_loops_accepts(cls, value: int) -> int:
+        # Loops checks this value only when it saves the first checkpoint, which can be
+        # deep into a run.
+        if value and not MIN_CHECKPOINT_TTL_SECONDS <= value <= MAX_CHECKPOINT_TTL_SECONDS:
+            raise ValueError(
+                f"{value} is outside the range Loops accepts. Set it to 0 to keep "
+                "checkpoints indefinitely, or to a value from "
+                f"{MIN_CHECKPOINT_TTL_SECONDS}, which is one hour, to "
+                f"{MAX_CHECKPOINT_TTL_SECONDS}, which is ten years."
+            )
+        return value
 
     @property
     def checkpoint_ttl(self) -> int | None:

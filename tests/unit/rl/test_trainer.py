@@ -221,13 +221,13 @@ async def test_the_sampler_is_stamped_with_the_version_it_was_published_at(fake_
 
 
 async def test_step_checkpoints_are_named_by_optimizer_step(fake_client):
-    t = trainer(fake_client, checkpoint_every=2, checkpoint_ttl_seconds=99)
+    t = trainer(fake_client, checkpoint_every=2, checkpoint_ttl_seconds=3600)
     for step in range(4):
         await t.accumulate(datums(2))
         report = await commit(t, step=step, rollouts=2)
         assert report.checkpoint == (f"step-{step}" if step % 2 else None)
-    assert fake_client.sampler_checkpoints == [("step-1", 99), ("step-3", 99)]
-    assert fake_client.state_checkpoints == [("step-1", 99), ("step-3", 99)]
+    assert fake_client.sampler_checkpoints == [("step-1", 3600), ("step-3", 3600)]
+    assert fake_client.state_checkpoints == [("step-1", 3600), ("step-3", 3600)]
     # The per-step sync still happened on every step.
     assert fake_client.published == ["default"] * 4
 
@@ -250,14 +250,14 @@ async def test_save_every_zero_keeps_nothing_but_still_syncs(fake_client):
 
 async def test_the_final_update_is_kept_whatever_the_cadence_says(fake_client):
     """A run that ends between save_every boundaries still leaves something to resume."""
-    t = trainer(fake_client, checkpoint_every=5, checkpoint_ttl_seconds=7)
+    t = trainer(fake_client, checkpoint_every=5, checkpoint_ttl_seconds=86400)
     await t.accumulate(datums(2))
     skipped = await commit(t, step=1, rollouts=2)
     assert skipped.checkpoint is None and not fake_client.state_checkpoints
     await t.accumulate(datums(2))
     kept = await commit(t, step=2, rollouts=2, final=True)
     assert kept.checkpoint == "step-2"
-    assert fake_client.state_checkpoints == [("step-2", 7)]
+    assert fake_client.state_checkpoints == [("step-2", 86400)]
 
 
 async def test_the_final_update_is_kept_even_with_checkpointing_disabled(fake_client):
@@ -271,13 +271,13 @@ async def test_the_final_update_is_kept_even_with_checkpointing_disabled(fake_cl
 async def test_an_eval_keeps_the_weights_the_cadence_would_skip_at_the_path_published(
     fake_client,
 ):
-    t = trainer(fake_client, checkpoint_every=0, checkpoint_ttl_seconds=7)
+    t = trainer(fake_client, checkpoint_every=0, checkpoint_ttl_seconds=86400)
     await t.accumulate(datums(2))
     report = await t.commit(
         3, groups=1, rollouts=2, rewards=[1.0, 0.0], advantages_=[0.5, -0.5], sampled_versions=[0]
     )
     kept = await t.checkpoint(report, keep_sampler_weights=True)
-    assert fake_client.sampler_checkpoints == [("step-3", 7)]
+    assert fake_client.sampler_checkpoints == [("step-3", 86400)]
     assert kept.sampler_weights == "bt://loops:run-1/sampler_weights/step-3"
     assert kept.checkpoint == "step-3"
     assert not fake_client.state_checkpoints  # only the weights were asked for
@@ -424,7 +424,7 @@ async def test_the_eval_sampler_started_is_the_one_deactivated_retried_and_a_fai
     assert ("Eval sampler 5wo2nv3 was NOT deactivated" in caplog.text) is not deactivated
 
 
-@pytest.mark.parametrize(("retention", "ttl"), [(0, None), (99, 99)], ids=["keep", "expire"])
+@pytest.mark.parametrize(("retention", "ttl"), [(0, None), (3600, 3600)], ids=["keep", "expire"])
 async def test_weights_kept_only_as_trainer_state_are_loaded_and_saved_for_a_sampler(
     monkeypatch, fake_client, retention, ttl
 ):
