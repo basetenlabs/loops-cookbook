@@ -24,6 +24,7 @@ The Model column also says where each example runs, as
 | [llm_judge](llm_judge/) | An LLM judge, reached through its own client, ranks each group's answers. This is group grading. | custom, in-process, direct | Qwen3.5-4B |
 | [counting](counting/) | A vision model counts overlapping circles in an image. | custom, in-process, direct | Qwen3.6-35B-A3B (serverless) |
 | [sat](sat/) | The model solves 3-SAT problems generated from seeds, with one reasoned answer each. The run evaluates held-out problems as it trains. | custom, in-process, direct | Qwen3.6-35B-A3B (serverless) |
+| [rlve](rlve/) | The model solves cryptarithmetic problems ported from RLVE-Gym, a public collection of generated, verifiable problems. A second config trains it with score-centered REINFORCE. | custom, in-process, direct | Qwen3.6-35B-A3B (serverless) |
 
 The tasks that several examples share are in [tasks/](../tasks/).
 
