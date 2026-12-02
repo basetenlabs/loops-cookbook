@@ -7,13 +7,17 @@ receives, chunk structure included, and every sample must be byte-identical.
 """
 
 import asyncio
+import functools
 import random
+import sys
+import threading
 from types import SimpleNamespace
 
 from support.leases import lease
 from support.recording_tokenizer import record_writes
 
 from loops_cookbook.llm.client import Renderers
+from loops_cookbook.llm.factory import create_renderer
 from loops_cookbook.llm.render_pool import RenderPool
 from loops_cookbook.model_access.lease import DirectModelAccess
 
@@ -129,6 +133,105 @@ async def test_pooled_renders_match_the_loop_byte_for_byte(tool_call_model):
     finally:
         pool.close()
     assert got == expected
+
+
+def _call_reply(renderer):
+    """The tokens a model generates for one call to ``bash``, as its template writes them."""
+    call = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": "call_0",
+                "type": "function",
+                "function": {"name": "bash", "arguments": {"command": "ls"}},
+            }
+        ],
+    }
+    rendered = renderer.render_conversation([{"role": "user", "content": "go"}, call], TOOLS)
+    return [
+        token
+        for token, owner, generated in zip(
+            rendered.ids, rendered.owners, rendered.generated, strict=True
+        )
+        if owner == 1 and generated
+    ]
+
+
+def _state(obj, seen=None):
+    """A fingerprint of a renderer's own state: each attribute's identity, and the size
+    of each container. Writing to shared state, such as filling a cache or loading a
+    processor, changes it."""
+    seen = set() if seen is None else seen
+    if id(obj) in seen or not hasattr(obj, "__dict__"):
+        return None
+    seen.add(id(obj))
+    fingerprint = {}
+    for name, value in vars(obj).items():
+        if name in ("render", "bridge"):  # the test's own wrappers
+            continue
+        if isinstance(value, dict | list | set):
+            fingerprint[name] = (id(value), len(value))
+        elif type(value).__module__.split(".")[0] in ("renderers", "loops_cookbook"):
+            fingerprint[name] = (id(value), _state(value, seen))
+        else:
+            fingerprint[name] = id(value)
+    return fingerprint
+
+
+async def test_a_multimodal_renderer_pools_byte_for_byte_in_a_run_without_images(
+    multimodal_model,
+):
+    """A multimodal renderer pools only when the run says no prompt has images.
+
+    A cold renderer takes calls from every pool thread at once. Every prompt and sample
+    must match a one-at-a-time render on the loop, the calls must really overlap, and the
+    renderer's own state, including its image cache and processor, must not change.
+    """
+    name, tokenizer = multimodal_model
+    on_loop = create_renderer(name, tokenizer=tokenizer)
+    reply = _call_reply(on_loop)
+    expected = [
+        await _conversation(Renderers(on_loop, images=False), reply, seed)
+        for seed in range(CONVERSATIONS)
+    ]
+
+    renderer = create_renderer(name, tokenizer=tokenizer)
+    assert renderer.thread_safe is False
+    before = _state(renderer)
+    threads, in_flight = [], [0, 0]
+    lock = threading.Lock()
+    for method_name in ("render", "bridge"):
+        method = getattr(renderer, method_name)
+
+        @functools.wraps(method)  # keeps the signature the client reads
+        def recorded(*args, _method=method, **kwargs):
+            with lock:
+                threads.append(threading.current_thread().name)
+                in_flight[0] += 1
+                in_flight[1] = max(in_flight)
+            try:
+                return _method(*args, **kwargs)
+            finally:
+                with lock:
+                    in_flight[0] -= 1
+
+        setattr(renderer, method_name, recorded)
+    switch = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)  # switch threads as often as Python allows
+    pool = RenderPool(8)
+    try:
+        pooled = Renderers(renderer, pool=pool, images=False)
+        got = await asyncio.gather(
+            *(_conversation(pooled, reply, seed) for seed in range(CONVERSATIONS))
+        )
+    finally:
+        pool.close()
+        sys.setswitchinterval(switch)
+    assert got == expected
+    assert threads and all(thread.startswith("render") for thread in threads)
+    assert in_flight[1] > 1
+    assert _state(renderer) == before
 
 
 async def test_real_renders_bridges_and_parses_write_nothing_to_the_shared_tokenizer(

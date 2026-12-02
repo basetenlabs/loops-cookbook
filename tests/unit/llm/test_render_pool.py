@@ -1,16 +1,19 @@
 """Thread-safe renderers' calls on a pool's threads; any other's on the loop, as before."""
 
 import asyncio
+import importlib
 import threading
 import time
 from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
+from renderers.qwen3_vl import Qwen3VLRenderer
 from support.fakes import ScriptedSampler
 from support.leases import lease
 
 from loops_cookbook.llm.client import Renderers
+from loops_cookbook.llm.prime import POOLED_WITHOUT_IMAGES, PrimeRenderer
 from loops_cookbook.llm.render_pool import (
     MAX_DEFAULT_WORKERS,
     RenderPool,
@@ -97,6 +100,54 @@ async def test_a_closed_pool_refuses_every_call():
     for renderer in (SimpleNamespace(thread_safe=True), SimpleNamespace()):
         with pytest.raises(RenderPoolClosed):
             await pool.run(renderer, lambda: "after")
+
+
+@pytest.mark.parametrize("images", [False, True])
+async def test_a_renderer_safe_only_without_images_leaves_the_loop_only_without_them(pool, images):
+    """Its unlocked state is behind the image path, which a run without images never takes."""
+    renderer = SimpleNamespace(thread_safe=False, thread_safe_without_images=True)
+    thread = await pool.run(renderer, lambda: threading.current_thread().name, images=images)
+    assert thread.startswith("render") is not images
+
+
+async def test_a_run_without_images_renders_such_a_renderer_on_the_pool(pool):
+    """The run's ``has_images`` reaches the pool through ``Renderers``."""
+    renderer = CountingRenderer()
+    renderer.thread_safe_without_images = True
+    await _talk(Renderers(renderer, pool=pool, images=False), turns=1)
+    await _talk(Renderers(renderer, pool=pool, images=True), turns=1)
+    on_pool, on_loop = renderer.rendered_on
+    assert on_pool.startswith("render") and on_loop == threading.main_thread().name
+
+
+@pytest.mark.parametrize("name", sorted(POOLED_WITHOUT_IMAGES))
+def test_each_checked_multimodal_renderer_is_safe_without_images(name):
+    module, _, qualname = name.rpartition(".")
+    renderer_class = getattr(importlib.import_module(module), qualname)
+    renderer = PrimeRenderer(object.__new__(renderer_class))
+    assert renderer.thread_safe is False
+    assert renderer.thread_safe_without_images is True
+
+
+class StandInMultimodal:
+    """A multimodal renderer the cookbook has not checked, such as one a user's factory builds."""
+
+    is_multimodal = True
+
+
+class Qwen3VLSubclass(Qwen3VLRenderer):
+    """A user's subclass of a checked renderer, which may add state of its own."""
+
+
+@pytest.mark.parametrize("renderer_class", [StandInMultimodal, Qwen3VLSubclass])
+async def test_an_unchecked_multimodal_renderer_stays_on_the_loop_without_images(
+    pool, renderer_class
+):
+    renderer = PrimeRenderer(object.__new__(renderer_class))
+    assert renderer.thread_safe is False
+    assert renderer.thread_safe_without_images is False
+    thread = await pool.run(renderer, lambda: threading.current_thread(), images=False)
+    assert thread is threading.current_thread()
 
 
 class BlockingRenderer:

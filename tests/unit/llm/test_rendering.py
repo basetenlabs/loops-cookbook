@@ -125,3 +125,46 @@ def test_reasoning_tokens_are_unknown_without_a_single_token_close_marker():
     assert (
         PrimeRenderer(SimpleNamespace(_think_end=9)).reasoning_tokens([5], _reasoned("a")) is None
     )
+
+
+class Mutating:
+    """A Prime renderer that changes every message and tool it is given."""
+
+    @staticmethod
+    def _spoil(messages, tools):
+        for message in messages:
+            message["content"] = "spoiled"
+        for tool in tools or ():
+            tool["function"]["name"] = "spoiled"
+            tool["function"]["parameters"]["spoiled"] = True
+
+    def render(self, messages, *, tools, add_generation_prompt):
+        self._spoil(messages, tools)
+        return SimpleNamespace(token_ids=[1, 2], multi_modal_data=None)
+
+    def bridge_to_next_turn(self, prompt, completion, messages, *, tools):
+        self._spoil(messages, tools)
+        return SimpleNamespace(token_ids=[*prompt, *completion, 3], multi_modal_data=None)
+
+    def parse_response(self, completion, *, prompt_ids, tools):
+        self._spoil([], tools)
+        return SimpleNamespace(
+            content="ok", reasoning_content=None, tool_calls=[], reasoning_complete=True
+        )
+
+
+@pytest.mark.parametrize("call", ["render", "bridge", "parse"])
+def test_prime_never_changes_the_callers_messages_or_tools(call):
+    """So ``copies_inputs`` holds, and a caller may give it objects it keeps."""
+    renderer = PrimeRenderer(Mutating())
+    messages = [{"role": "tool", "content": "result"}]
+    tools = [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]
+    given = (repr(messages), repr(tools))
+    if call == "render":
+        renderer.render(messages, tools)
+    elif call == "bridge":
+        renderer.bridge((1,), (2,), messages, tools, previous_messages=messages)
+    else:
+        renderer.parse((1,), (2,), tools)
+    assert renderer.copies_inputs is True
+    assert (repr(messages), repr(tools)) == given

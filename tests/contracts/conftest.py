@@ -1,8 +1,9 @@
 """Real tokenizers and image processors for the supported models.
 
-Every fixture here skips unless the model files are available:
-``LOOPS_QWEN_TOKENIZER_CACHE`` / ``LOOPS_GLM_TOKENIZER_CACHE`` /
-``LOOPS_NEMOTRON_TOKENIZER_CACHE`` point at a Hugging Face hub cache for offline runs, or ``LOOPS_DOWNLOAD_CONTRACT_MODELS=1`` fetches them (CI).
+Every fixture here skips unless the model files are available. Each
+``LOOPS_*_TOKENIZER_CACHE`` variable, such as ``LOOPS_QWEN_TOKENIZER_CACHE``, points at
+a Hugging Face hub cache for offline runs, or ``LOOPS_DOWNLOAD_CONTRACT_MODELS=1``
+fetches the files (CI).
 """
 
 import os
@@ -244,3 +245,36 @@ def deepseek_v41(request):
 
         path = Path(hf_hub_download(repo, "config.json", revision=revision))
     return variant, tokenizer, json.loads(path.read_text())
+
+
+# Every multimodal model the cookbook renders: model -> (pinned revision, cache variable).
+# Kimi K2.5 is left out, because its tokenizer is remote code that the other models
+# don't need.
+MULTIMODAL_MODELS = {
+    **{f"zai-org/{model}": (rev, "LOOPS_GLM_TOKENIZER_CACHE") for model, rev in GLM_MODELS.items()},
+    **{
+        model: (rev, "LOOPS_NEMOTRON_TOKENIZER_CACHE")
+        for model, rev in NEMOTRON_SUPER_VL_REVISIONS.items()
+    },
+    **{model: (rev, "LOOPS_QWEN_TOKENIZER_CACHE") for model, rev in VLM_CONTRACT_MODELS.items()},
+    **{
+        f"deepseek-ai/{model}": (rev, "LOOPS_DEEPSEEK_TOKENIZER_CACHE")
+        for model, (_, rev) in DEEPSEEK_V41_MODELS.items()
+    },
+    "google/gemma-4-E2B-it": (
+        "4adf15748de9e1a0097b6274cee9c15836c41c37",
+        "LOOPS_GEMMA_TOKENIZER_CACHE",
+    ),
+    "thinkingmachines/Inkling": (
+        "828496eeae4c243ff1a22f7f28ff83694f2f7bc9",
+        "LOOPS_INKLING_TOKENIZER_CACHE",
+    ),
+}
+
+
+@pytest.fixture(params=sorted(MULTIMODAL_MODELS))
+def multimodal_model(request):
+    """Each multimodal model as ``(name, tokenizer)``. A test builds its own renderer, so
+    each one starts cold."""
+    revision, variable = MULTIMODAL_MODELS[request.param]
+    return request.param, pinned_tokenizer(request.param, revision, variable)

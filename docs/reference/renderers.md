@@ -299,6 +299,13 @@ class Renderer(Protocol):
 A run shares one renderer instance across all of its conversations, so a renderer
 must not keep any per-conversation state.
 
+The client gives a renderer copies of the messages and tools, which it may keep or
+change. A renderer whose `copies_inputs` attribute is true gets the client's own
+objects instead, so it must never change them. `PrimeRenderer` is one: it copies
+what it hands to Prime. The client never copies the `previous_messages` that `bridge`
+receives. They are the conversation's own history, so no renderer may change them,
+whatever its `copies_inputs` says.
+
 A renderer whose `thread_safe` attribute is true may be called from several threads at
 once. An RL run calls such a renderer's `render` and `bridge` off the event loop, on a
 pool of a few threads called the `RenderPool`, so that one long render doesn't hold up
@@ -306,6 +313,12 @@ every other rollout. Its `parse` still runs on the event loop. The run calls any
 renderer on the event loop, one call at a time. `PrimeRenderer` is `thread_safe` for
 Prime's text renderers, which keep nothing between calls. It isn't `thread_safe` for
 Prime's multimodal renderers, which cache images and load their processor on first use.
+Some of them touch that state only for an image, so a run without images may share
+them. `PrimeRenderer` is `thread_safe_without_images` only for the ones that
+`tests/contracts/test_render_pool.py` checks. `POOLED_WITHOUT_IMAGES` in
+`loops_cookbook/llm/prime.py` lists them. A run with `[rollout_runtime] has_images = false`
+renders and bridges through those on the pool. It keeps any other renderer on the loop,
+including a subclass of a listed one.
 
 Nothing that shares a thread-safe renderer's tokenizer may turn on truncation or
 padding. Hugging Face sets those options on the shared backend for the length of a call,

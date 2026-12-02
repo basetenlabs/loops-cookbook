@@ -29,6 +29,24 @@ from loops_cookbook.llm.rendering import (
     token_ids,
 )
 
+# Only these multimodal renderers leave the loop without images, because
+# tests/contracts/test_render_pool.py checks that their text path keeps no state.
+POOLED_WITHOUT_IMAGES = frozenset(
+    {
+        "renderers.gemma4.Gemma4Renderer",
+        "renderers.inkling.InklingRenderer",
+        "renderers.qwen35.Qwen35Renderer",
+        "renderers.qwen3_vl.Qwen3VLRenderer",
+        "loops_cookbook.llm.renderer_extensions.deepseek_v41.DeepSeekV41Renderer",
+        "loops_cookbook.llm.renderer_extensions.glm53.GLM53Renderer",
+        "loops_cookbook.llm.renderer_extensions.nemotron.SuperVLRenderer",
+        # This one renders and bridges exactly as Prime's Qwen35Renderer does.
+        "loops_cookbook.llm.renderer_extensions.qwen35.Qwen35CompatibilityRenderer",
+        "loops_cookbook.llm.renderer_extensions.qwen36.Qwen36ArgumentsRenderer",
+        "loops_cookbook.llm.renderer_extensions.qwen36.Qwen38ArgumentsRenderer",
+    }
+)
+
 
 class PrimeRenderer:
     """Wraps a Prime renderer so the cookbook's model client can render and parse with it."""
@@ -52,6 +70,29 @@ class PrimeRenderer:
         first use, without a lock, so a ``RenderPool`` leaves them on the loop.
         """
         return not renderers.base.is_multimodal(self._renderer)
+
+    @property
+    def copies_inputs(self) -> bool:
+        """Return whether this renderer copies the messages and tools it is given.
+
+        It copies them before Prime sees them and only reads the previous messages of a
+        bridge. So it never changes a caller's objects, and a caller need not copy them
+        for it.
+        """
+        return True
+
+    @property
+    def thread_safe_without_images(self) -> bool:
+        """Return whether several threads may render and bridge at once when no call has an image.
+
+        It is true only for the multimodal renderer classes in
+        ``POOLED_WITHOUT_IMAGES``. Each of them loads its processor and fills its image
+        cache only while it processes an image part, so without images it keeps nothing
+        between calls. Any other class stays on the loop, including a subclass of a
+        listed one.
+        """
+        renderer_class = type(self._renderer)
+        return f"{renderer_class.__module__}.{renderer_class.__qualname__}" in POOLED_WITHOUT_IMAGES
 
     @property
     def supports_images(self) -> bool:
