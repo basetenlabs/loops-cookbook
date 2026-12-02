@@ -55,7 +55,10 @@ def _same_render_input(left: Any, right: Any) -> bool:
         return len(left) == len(right) and all(
             _same_render_input(lv, rv) for lv, rv in zip(left, right, strict=True)
         )
-    if left is None or type(left) in (str, int, float, bool, bytes):
+    if type(left) is float:
+        # 0.0 equals -0.0, but the two render differently.
+        return repr(left) == repr(right)
+    if left is None or type(left) in (str, int, bool, bytes):
         return left == right
     return False
 
@@ -423,7 +426,8 @@ class Renderers:
     conversation renders a thread-safe renderer's prompts on the pool's threads
     instead of on the event loop. The run's ``[rollout_runtime] has_images`` sets
     ``images``. When it is false, a conversation refuses a request that has an image part
-    before it renders the request.
+    before it renders the request. So the pool may also take a renderer that is
+    thread-safe only without images.
     """
 
     base: Renderer
@@ -435,7 +439,7 @@ class Renderers:
         """Run ``call``, a call on ``renderer``, through the pool when there is one."""
         if self.pool is None:
             return call()
-        return await self.pool.run(renderer, call)
+        return await self.pool.run(renderer, call, images=self.images)
 
     def select(self, reasoning_effort: str | None) -> Renderer:
         if reasoning_effort is None:
@@ -716,7 +720,11 @@ class Conversation:
                     "has_images = true if this rollout runtime's prompts carry images."
                 )
             history = deepcopy(self._images.canonical(messages))
-            declarations = deepcopy(list(tools or ()))
+            declarations = list(tools or ())
+            same_tools = _same_render_input(declarations, self._previous_tools)
+            # The last call's copy is unchanged, because a renderer only ever gets a copy
+            # or a renderer that copies. So equal tools reuse it instead of copying again.
+            declarations = self._previous_tools if same_tools else deepcopy(declarations)
             rendered: RenderedPrompt | None = None
             bridge = getattr(renderer, "bridge", None)
             previous = self._previous_history
@@ -726,7 +734,7 @@ class Conversation:
                 and renderer is self._last_renderer
                 and len(history) >= len(previous)
                 and _same_render_input(history[: len(previous)], previous)
-                and _same_render_input(declarations, self._previous_tools)
+                and same_tools
                 and all(message.get("role") != "assistant" for message in history[len(previous) :])
             )
             last = self._last_sample
@@ -736,7 +744,8 @@ class Conversation:
             renders = self._llm.renderers
             if can_bridge and last is not None and bridge is not None and previous is not None:
                 rendered = await renders.call(
-                    renderer, partial(_bridged, bridge, last, previous, history, declarations)
+                    renderer,
+                    partial(_bridged, renderer, bridge, last, previous, history, declarations),
                 )
             if rendered is None:
                 self._refuse_unrendered(history)
@@ -828,7 +837,7 @@ class Conversation:
         """
         try:
             parsed = renderer.parse(
-                sample.prompt_ids, sample.completion_ids, deepcopy(declarations)
+                sample.prompt_ids, sample.completion_ids, _given(renderer, declarations)
             )
         except Exception as error:
             # Whatever a renderer raises is the renderer's own fault.
@@ -955,11 +964,21 @@ def _rendered(
     history: Sequence[Mapping[str, Any]],
     declarations: Sequence[Mapping[str, object]],
 ) -> RenderedPrompt:
-    """Render ``history`` in full, from copies the renderer may keep or change."""
-    return _as_rendered(renderer.render(deepcopy(history), deepcopy(declarations)))
+    """Render ``history`` in full."""
+    return _as_rendered(renderer.render(_given(renderer, history), _given(renderer, declarations)))
+
+
+def _given[T](renderer: Renderer, value: T) -> T:
+    """Return what to give ``renderer``: ``value``, or a copy it may keep or change.
+
+    A renderer whose ``copies_inputs`` is true copies whatever it keeps or changes
+    itself, so it gets ``value``.
+    """
+    return value if getattr(renderer, "copies_inputs", False) is True else deepcopy(value)
 
 
 def _bridged(
+    renderer: Renderer,
     bridge: Callable[..., Any],
     last: Sample,
     previous: Sequence[Mapping[str, Any]],
@@ -978,8 +997,8 @@ def _bridged(
     bridged = bridge(
         last.prompt_ids,
         last.completion_ids,
-        deepcopy(history[len(previous) :]),
-        deepcopy(declarations),
+        _given(renderer, history[len(previous) :]),
+        _given(renderer, declarations),
         **options,
     )
     if bridged is None:

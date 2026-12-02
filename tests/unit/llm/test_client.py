@@ -342,6 +342,82 @@ async def test_caller_and_native_message_mutations_do_not_alias_internal_bridge_
     assert len(bridges) == 1
 
 
+class Spoiler(Renderer):
+    """Changes every message and tool it is given, in render, bridge and parse."""
+
+    def __init__(self, *, copies_inputs):
+        super().__init__()
+        self.copies_inputs = copies_inputs
+        self.tools_given = []
+
+    def _spoil(self, messages, tools):
+        self.tools_given.append(tools)
+        if self.copies_inputs:
+            return  # a renderer that says it copies must leave what it is given alone
+        for message in messages:
+            message["content"] = "spoiled"
+        for tool in tools:
+            tool["name"] = "spoiled"
+
+    def render(self, messages, tools):
+        rendered = super().render(messages, tools)
+        self._spoil(messages, tools)
+        return rendered
+
+    def bridge(self, prompt, completion, messages, tools, **kwargs):
+        self._spoil(messages, tools)
+        return (*prompt, *completion, 3)
+
+    def parse(self, prompt, completion, tools):
+        self._spoil([], tools)
+        return super().parse(prompt, completion, tools)
+
+
+@pytest.mark.parametrize("copies_inputs", [False, True])
+async def test_what_a_renderer_does_with_its_inputs_never_changes_the_conversation(copies_inputs):
+    """A renderer may change what it is given, unless it says it copies its inputs."""
+    renderer = Spoiler(copies_inputs=copies_inputs)
+    sampler = ScriptedSampler()
+    chat = direct_llm(sampler, renderer).conversation()
+    history = [{"role": "user", "content": "start"}]
+    tools = [{"name": "lookup"}]
+    for turn in range(3):
+        response = await chat.generate(messages=history, tools=tools, max_tokens=2)
+        history = [*history, response.history_message, {"role": "tool", "content": f"r{turn}"}]
+    assert len(renderer.calls) == 1  # every later turn bridged
+    assert history[0] == {"role": "user", "content": "start"}
+    assert tools == [{"name": "lookup"}]
+    # A renderer that copies its inputs is given the conversation's own copy of the
+    # tools, while they stay equal, instead of a copy per call.
+    given = {id(tools) for tools in renderer.tools_given}
+    assert len(given) == (1 if copies_inputs else len(renderer.tools_given))
+
+
+@pytest.mark.parametrize("copies_inputs", [False, True])
+async def test_each_turn_renders_with_its_own_tools(copies_inputs):
+    """Tools that change and change back, change after a discard, or change only in
+    how a value renders, are never stale."""
+    renderer = Spoiler(copies_inputs=copies_inputs)
+    seen = []
+    render, bridge = renderer.render, renderer.bridge
+    renderer.render = lambda m, t: seen.append(deepcopy(t)) or render(m, t)
+    renderer.bridge = lambda p, c, m, t, **kw: seen.append(deepcopy(t)) or bridge(p, c, m, t)
+    chat = direct_llm(ScriptedSampler(), renderer).conversation()
+    history = [{"role": "user", "content": "start"}]
+    turns = [
+        *([{"name": "a"}], [{"name": "b"}], [{"name": "a"}], [{"name": "a"}], [{"name": "b"}]),
+        *([{"name": "z", "default": 0.0}], [{"name": "z", "default": -0.0}]),
+    ]
+    for turn, tools in enumerate(turns):
+        response = await chat.generate(messages=history, tools=tools, max_tokens=2)
+        if turn == 2:
+            chat.discard(response)
+            continue
+        history = [*history, response.history_message, {"role": "tool", "content": f"r{turn}"}]
+    # repr, because 0.0 == -0.0 would hide a stale copy.
+    assert repr(seen) == repr(turns)
+
+
 @pytest.mark.parametrize("unread", ["raises", "count_raises", "no_native_message"])
 async def test_a_completion_the_renderer_cannot_read_fails_the_attempt(client, unread):
     """Caught or not, the failure is the attempt's: nothing further samples or trains."""

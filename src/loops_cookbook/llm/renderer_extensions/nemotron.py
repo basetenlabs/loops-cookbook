@@ -295,18 +295,18 @@ class SuperVLRenderer(Nemotron35Renderer):
         )
         if bridged is None:
             return None
-        kept = [*previous_prompt_ids, *previous_completion_ids]
-        shared = _shared_prefix(bridged.token_ids, kept)
+        kept = len(previous_prompt_ids) + len(previous_completion_ids)
+        shared = _shared_prefix(bridged.token_ids, previous_prompt_ids, previous_completion_ids)
         if not images and previous_multi_modal_data is None:
             # This is text only, and Prime may have trimmed the reply. So the new tokens
             # start where the bridge stops repeating the prompt and the reply.
             return self._as_text(bridged, shared, [])[0]
-        if shared != len(kept):
+        if shared != kept:
             return None
-        runs = self._image_runs(bridged, len(kept), images, _owners(new_messages, images))
+        runs = self._image_runs(bridged, kept, images, _owners(new_messages, images))
         if runs is None:
             return None
-        bridged, runs = self._as_text(bridged, len(kept), runs)
+        bridged, runs = self._as_text(bridged, kept, runs)
         prior = previous_multi_modal_data or MultiModalData()
         return replace(bridged, multi_modal_data=_with_images(prior, images, runs))
 
@@ -324,12 +324,34 @@ def _with_images(prior: MultiModalData, images, runs) -> MultiModalData:
     )
 
 
-def _shared_prefix(tokens, kept) -> int:
-    """Count how many tokens of ``kept`` begin ``tokens``."""
-    for k, (token, expected) in enumerate(zip(tokens, kept)):
-        if token != expected:
-            return k
-    return min(len(tokens), len(kept))
+_BLOCK = 4096
+
+
+def _shared_prefix(tokens, *parts) -> int:
+    """Count how many tokens of ``parts``, one after another, begin ``tokens``.
+
+    Blocks compare as lists, in C. Only a block that differs is walked token by token.
+    """
+    tokens = _as_list(tokens)
+    shared = 0
+    for part in parts:
+        part = _as_list(part)
+        for start in range(0, len(part), _BLOCK):
+            block = part[start : start + _BLOCK]
+            got = tokens[shared : shared + len(block)]
+            if got == block:
+                shared += len(block)
+                continue
+            for token, expected in zip(got, block):
+                if token != expected:
+                    return shared
+                shared += 1
+            return shared
+    return shared
+
+
+def _as_list(ids) -> list:
+    return ids if isinstance(ids, list) else list(ids)
 
 
 def _owners(messages, images) -> list[int]:
