@@ -126,9 +126,8 @@ class ComputeSettings(Section):
     )
     spot_job: bool = Field(
         default=False,
-        description="Run on reclaimable Loops spot capacity. A run whose capacity is "
-        "reclaimed stops.",
-        json_schema_extra=DEDICATED_ONLY,
+        description="Run on Loops spot capacity. Your organization needs spot capacity "
+        "enabled. docs/reference/failures.md says what spot capacity can do to a run.",
     )
     reuse_from_run_id: str | None = Field(
         default=None,

@@ -1,5 +1,6 @@
-"""Where a run executes: ``[compute] scope``, stated by every config, and the settings
-that size a dedicated deployment, which a serverless run is refused."""
+"""Where a run executes: ``[compute] scope``, stated by every config, the settings that
+size a dedicated deployment, which a serverless run is refused, and spot capacity, which
+both scopes accept."""
 
 from __future__ import annotations
 
@@ -20,7 +21,6 @@ RECIPES = {"rl": (RlConfig, MINIMAL), "sft": (SftConfig, SFT_MINIMAL)}
 
 # A value that differs from each dedicated-only setting's default.
 SET_TO = {
-    "spot_job": True,
     "reuse_from_run_id": "warm-run",
     "trainer_replicas": 2,
     "sampler_replicas": 2,
@@ -39,13 +39,14 @@ def dedicated_only(recipe: str) -> list[str]:
 
 
 def test_the_dedicated_only_settings_are_the_ones_that_size_a_deployment():
-    assert dedicated_only("rl") == [
-        "spot_job",
-        "reuse_from_run_id",
-        "trainer_replicas",
-        "sampler_replicas",
-    ]
-    assert dedicated_only("sft") == ["spot_job", "reuse_from_run_id", "trainer_replicas"]
+    assert dedicated_only("rl") == ["reuse_from_run_id", "trainer_replicas", "sampler_replicas"]
+    assert dedicated_only("sft") == ["reuse_from_run_id", "trainer_replicas"]
+
+
+@pytest.mark.parametrize("recipe", RECIPES)
+@pytest.mark.parametrize("scope", ["serverless", "dedicated"])
+def test_either_scope_runs_on_spot_capacity(recipe, scope):
+    assert compute(recipe, scope=scope, spot_job=True).spot_job is True
 
 
 @pytest.mark.parametrize("recipe", RECIPES)
@@ -99,6 +100,6 @@ def test_a_dedicated_only_flag_on_a_serverless_config_is_refused(recipe, tmp_pat
     body = merged(RECIPES[recipe][1], {"compute": {"scope": "serverless"}})
     path = write_toml(tmp_path / "config.toml", body)
     with pytest.raises(SystemExit) as exited:
-        command.main(["check", str(path), "--compute.spot_job", "true"])
+        command.main(["check", str(path), "--compute.trainer_replicas", "2"])
     assert exited.value.code == 2
-    assert "spot_job configure the run's own deployments" in capsys.readouterr().err
+    assert "trainer_replicas configure the run's own deployments" in capsys.readouterr().err

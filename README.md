@@ -167,9 +167,14 @@ serves depends on your workspace. A serverless run that it
 cannot serve fails when Loops creates the run. It never falls back to a billed
 deployment.
 
-Some settings size a deployment, such as the replica counts, spot capacity and reuse of
-an earlier run. These settings apply only to a dedicated run, and `loops check` refuses
-them on a serverless run.
+Some settings size a deployment, such as the replica counts and reuse of an earlier
+run. These settings apply only to a dedicated run, and `loops check` refuses them on a
+serverless run.
+
+If Baseten has enabled spot capacity for your organization, either scope can run on it
+with `[compute] spot_job = true`. See
+[failures](docs/reference/failures.md#spot-capacity) for what spot capacity can do to a
+run.
 
 `loops run` leaves the Loops run up when it exits. A dedicated run keeps billing until
 you deactivate it, and a later dedicated run can start warm on it. A serverless run

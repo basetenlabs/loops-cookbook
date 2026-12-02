@@ -204,9 +204,9 @@ reaches the limit, the run stops with "N consecutive group-grading failures". So
 judge outage or a bad key stops the run, instead of discarding every group.
 
 The run also stops at once, whatever the limit, when Loops says the run has ended. A
-spot preemption of the trainer ends the run, for example. The cookbook never takes a
-sampling failure as proof of that. Instead, a sampling failure makes the run ask Loops,
-at most once every 45 seconds. The run stops only if the Loops run is `INACTIVE`, or
+spot reclaim of a dedicated run's trainer ends the run, for example. The cookbook never
+takes a sampling failure as proof of that. Instead, a sampling failure makes the run ask
+Loops, at most once every 45 seconds. The run stops only if the Loops run is `INACTIVE`, or
 its trainer deployment is `PREEMPTED`, `FAILED` or `STOPPED`. If the run is live, or
 Loops can't give a status, the failure is left to the limit.
 
@@ -239,3 +239,24 @@ This limit catches a broken platform, not a bad agent. Agents that fail and are 
 0 are not failures here. `[training] max_consecutive_unusable_groups` catches a wave of
 them instead, because a group in which every rollout scores alike is rejected as
 `no_variance`.
+
+## Spot capacity
+
+`[compute] spot_job = true` runs on Loops spot capacity, on either scope. Your
+organization needs spot capacity enabled. What spot capacity can do to a run depends on
+the scope.
+
+### Dedicated spot runs
+
+Baseten can reclaim a dedicated spot run's GPUs at any time. A reclaim ends the Loops
+run for good, and Loops reports its trainer deployment as `PREEMPTED`. The run stops as
+[the systemic stop](#the-systemic-stop) describes, is recorded as `loops_run_ended` and
+exits with code 75. Run `loops run <config> --resume` to continue from the latest
+checkpoint manifest on a new Loops run.
+
+### Serverless spot runs
+
+On a serverless spot run, a model call can take longer than usual. The extra time
+counts against the attempt's clocks, so give them room for
+it. [Settings that interact](settings-that-interact.md#serverless-spot-capacity-against-the-rollout-clock)
+explains why.
