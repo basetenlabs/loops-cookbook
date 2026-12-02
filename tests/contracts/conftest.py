@@ -278,3 +278,29 @@ def multimodal_model(request):
     each one starts cold."""
     revision, variable = MULTIMODAL_MODELS[request.param]
     return request.param, pinned_tokenizer(request.param, revision, variable)
+
+
+KIMI_MODEL = "moonshotai/Kimi-K3.1-Pro"
+
+
+@pytest.fixture(scope="module")
+def kimi_tokenizer():
+    """Kimi K3.1 Pro's tokenizer, which is code in its repository, at the cookbook's pin.
+
+    Downloads go through the cookbook's own loader, so they check the pin too.
+    """
+    from transformers import AutoTokenizer
+
+    from loops_cookbook.llm.factory import TRUSTED_TOKENIZER_REVISIONS, load_tokenizer
+
+    cache = os.environ.get("LOOPS_KIMI_TOKENIZER_CACHE")
+    if cache:
+        snapshot = pinned_snapshot(cache, KIMI_MODEL, TRUSTED_TOKENIZER_REVISIONS[KIMI_MODEL])
+        loaded = AutoTokenizer.from_pretrained(
+            snapshot, local_files_only=True, trust_remote_code=True
+        )
+        loaded.name_or_path = KIMI_MODEL
+        return loaded
+    if os.environ.get("LOOPS_DOWNLOAD_CONTRACT_MODELS"):
+        return load_tokenizer(KIMI_MODEL)
+    pytest.skip("set LOOPS_KIMI_TOKENIZER_CACHE or LOOPS_DOWNLOAD_CONTRACT_MODELS=1")

@@ -45,6 +45,49 @@ it.
 pin the reference template revision. They compare the extension's tokens with the
 Hugging Face template and processor, and they test the bridge.
 
+## Kimi K3.1 Pro (`kimi_k3.py`)
+
+Kimi K3.1 Pro ships no Jinja chat template. Its `apply_chat_template` runs
+`encoding_k3.py` from the model's repository. Prime has no renderer for this format, so
+the extension writes the same tokens natively, as Prime's renderers do for other
+models. Kimi K3 uses the same encoder and vocabulary, but the cookbook selects the
+extension only for K3.1 Pro, the model it is tested against.
+
+The format is a tag envelope. A tag opens as `<|open|>name attrs<|sep|>` and closes as
+`<|close|>name<|sep|>`, and every message ends in `<|end_of_msg|>`, which is also the
+stop token. The encoder encodes these markers as control tokens and every piece of text
+on its own, with control tokens off. So text that quotes a marker decodes to the same
+string as the marker. The parser therefore reads a reply by token ID, and only a
+control token opens or closes a tag.
+
+An assistant turn holds a `think` channel, a `response` channel and any calls in a
+`tools` channel. Each argument carries the type the model gave it. A `string` argument
+is its text as written. Any other argument is the JSON it holds, or its text where it
+is not JSON, for the tool to judge. A call may instead hold a `json` block with the whole
+arguments object. A call is read whole or reported. One cut off is `unclosed_block`,
+and one holding anything but complete, distinctly keyed arguments is
+`malformed_structure`.
+
+The encoder keeps every turn's reasoning, so the extension never drops it. Tool results
+are ordered by the previous turn's call IDs, as the encoder orders them. The format
+writes no call IDs, so the agent's history supplies them. A result without a name takes
+the name of the call in its position. Before the bridge runs, `prepare_extension`
+applies that ordering to the new results. The bridge keeps the sampled turn, adds
+`<|end_of_msg|>` to a turn cut off at the token limit, and declines unless every new
+message is a tool result or a user or system message.
+
+The tokenizer runs code from the repository, so `llm/factory.py` loads it only at the
+pinned commit in `TRUSTED_TOKENIZER_REVISIONS`. To move to a new commit, read the new
+`tokenization_kimi.py` and `encoding_k3.py`, update the pin, and run the contract tests.
+
+The extension renders text only. The model's processor writes an image as one
+`<|media_pad|>`, which the inference engine expands, so the trainer's token count would
+not match.
+
+`tests/contracts/test_kimi_k3_extension.py` compares prompts, histories, the tokens the
+model generates, the bridge and parsed replies with the encoder's own tokens, under
+each option.
+
 ## Muse Spark Open (`muse_spark.py`)
 
 Prime has no renderer for Muse Spark Open's format. The extension subclasses Prime's

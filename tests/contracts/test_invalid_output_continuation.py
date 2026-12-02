@@ -27,6 +27,7 @@ UNKNOWN_CALL = (
     "<tool_call>\n<function=bsah>\n<parameter=command>\nls\n</parameter>\n</function>\n</tool_call>"
 )
 HEADERS = {"X-Loops-Conversation-Id": "agent"}
+EOS = "<｜end▁of▁sentence｜>"
 
 
 class Sampler:
@@ -84,8 +85,30 @@ async def test_an_unknown_tool_call_is_answered_and_continues_from_its_sampled_t
     """A cookbook renderer reads the call whole, so it is a reply the agent's tool layer
     answers. Prime's parser may have read it in part, so it is a 422 the agent echoes."""
     tokenizer, renderer, prefix = tool_call_model
-    end = "<|im_end|>"
-    sampler = Sampler(tokenizer, [prefix + UNKNOWN_CALL + end, prefix + "Done." + end])
+    await _unknown_tool_continues(
+        tokenizer, renderer, prefix, UNKNOWN_CALL, "<|im_end|>", "<function=bsah>"
+    )
+
+
+async def test_an_unknown_kimi_call_is_answered_and_continues_from_its_sampled_tokens(kimi_model):
+    tokenizer, renderer, _, prefix, end = kimi_model
+    await _unknown_tool_continues(
+        tokenizer, renderer, prefix, KIMI_UNKNOWN_CALL, end, 'call tool="bsah"'
+    )
+
+
+async def test_an_unknown_deepseek_call_is_answered_and_continues_from_its_sampled_tokens(
+    deepseek_model,
+):
+    tokenizer, renderer, _, prefix, end = deepseek_model
+    await _unknown_tool_continues(
+        tokenizer, renderer, prefix, DEEPSEEK_UNKNOWN_CALL, end, 'invoke name="bsah"'
+    )
+
+
+async def _unknown_tool_continues(tokenizer, renderer, prefix, unknown_call, end, written):
+    """``written`` is the call's own markup, which the next prompt must not render again."""
+    sampler = Sampler(tokenizer, [prefix + unknown_call + end, prefix + "Done." + end])
     gateway = Gateway(GatewaySettings("127.0.0.1:0", None, "policy", shutdown_seconds=1.0))
     try:
         held = lease(sampler, identity=AttemptIdentity("run", "g", "r", "a"))
@@ -126,7 +149,7 @@ async def test_an_unknown_tool_call_is_answered_and_continues_from_its_sampled_t
         assert second_sample.prompt_ids[: len(sampled)] == sampled
         rest = tokenizer.decode(list(second_sample.prompt_ids[len(sampled) :]))
         assert "Error: unknown tool: bsah" in rest
-        assert "bsah" not in rest.replace("Error: unknown tool: bsah", "")  # never re-rendered
+        assert written not in rest  # never re-rendered
     finally:
         await gateway.close()
 
@@ -160,6 +183,28 @@ BAD_CALLS = {
         "<tool_call>bash<arg_key>command</arg_key><arg_value>find . -name '*.py' -exec grep -l"
     ),
 }
+KIMI_CALL = (
+    '<|close|>response<|sep|><|open|>tools<|sep|><|open|>call tool="{name}" index="1"<|sep|>'
+)
+KIMI_UNKNOWN_CALL = (
+    KIMI_CALL.format(name="bsah")
+    + '<|open|>argument key="command" type="string"<|sep|>ls<|close|>argument<|sep|>'
+    + "<|close|>call<|sep|><|close|>tools<|sep|>"
+)
+BAD_CALLS[("kimi", "truncated")] = (
+    KIMI_CALL.format(name="bash")
+    + '<|open|>argument key="command" type="string"<|sep|>find . -name \'*.py\' -exec grep -l'
+)
+DEEPSEEK_CALL = '\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="{name}">\n'
+DEEPSEEK_UNKNOWN_CALL = (
+    DEEPSEEK_CALL.format(name="bsah")
+    + '<｜DSML｜ parameter name="command" string="true">ls</｜DSML｜ parameter>\n'
+    + "</｜DSML｜ invoke>\n</｜DSML｜ calls>"
+)
+BAD_CALLS[("deepseek", "truncated")] = (
+    DEEPSEEK_CALL.format(name="bash")
+    + '<｜DSML｜ parameter name="command" string="true">find . -name \'*.py\' -exec grep -l'
+)
 EXPECTED = {"truncated": ("tool_call_truncated", "unclosed_block")}
 RESULT = "Error: could not run the call"
 ASK = [{"role": "user", "content": "List the files, give up after 30 seconds."}]
@@ -179,6 +224,26 @@ def glm_model(glm53_tokenizer):
         glm53_tokenizer.name_or_path, tokenizer=glm53_tokenizer, renderer=GLM_RENDERER
     )
     return glm53_tokenizer, renderer, "glm", "I should list the files.</think>", "<|observation|>"
+
+
+@pytest.fixture
+def kimi_model(kimi_tokenizer):
+    """Kimi K3.1 Pro: tokenizer, renderer, syntax, reply prefix and turn end.
+
+    The prefix closes the reasoning and opens the response. A reply that never closes
+    its response ends it with the message's close, as "Done." does here.
+    """
+    renderer = create_renderer(kimi_tokenizer.name_or_path, tokenizer=kimi_tokenizer)
+    prefix = "I should list the files.<|close|>think<|sep|><|open|>response<|sep|>"
+    return kimi_tokenizer, renderer, "kimi", prefix, "<|close|>message<|sep|><|end_of_msg|>"
+
+
+@pytest.fixture
+def deepseek_model(deepseek_v41):
+    """DeepSeek-V4.1: tokenizer, renderer, syntax, reply prefix and turn end."""
+    _, tokenizer, _ = deepseek_v41
+    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+    return tokenizer, renderer, "deepseek", "I should list the files.</think>", EOS
 
 
 def _bad_call_sampler(model, shape):
@@ -296,6 +361,57 @@ def test_a_glm_value_its_type_cannot_read_reaches_the_tool(glm_model):
     call = (
         "<tool_call>bash<arg_key>command</arg_key><arg_value>sleep 5 && ls</arg_value>"
         "<arg_key>timeout</arg_key><arg_value>30s</arg_value></tool_call>"
+    )
+    prompt = renderer.render(ASK, TIMED_TOOLS).ids
+    completion = tokenizer.encode(prefix + call + end, add_special_tokens=False)
+    reply = renderer.parse(prompt, completion, TIMED_TOOLS)
+    [parsed] = reply.tool_calls
+    assert parsed.status.value == "ok"
+    assert parsed.arguments == {"command": "sleep 5 && ls", "timeout": "30s"}
+    assert reply.native_message is not None
+
+
+@pytest.mark.parametrize("shape", sorted(EXPECTED))
+@pytest.mark.parametrize("path", [_continues_through_the_gateway, _continues_directly])
+async def test_a_kimi_call_that_does_not_parse_continues_from_its_sampled_tokens(
+    kimi_model, path, shape
+):
+    await path(kimi_model, shape)
+
+
+def test_a_kimi_value_its_type_cannot_read_reaches_the_tool(kimi_model):
+    tokenizer, renderer, _, prefix, end = kimi_model
+    call = (
+        KIMI_CALL.format(name="bash")
+        + '<|open|>argument key="command" type="string"<|sep|>sleep 5 && ls<|close|>argument<|sep|>'
+        + '<|open|>argument key="timeout" type="number"<|sep|>30s<|close|>argument<|sep|>'
+        + "<|close|>call<|sep|><|close|>tools<|sep|>"
+    )
+    prompt = renderer.render(ASK, TIMED_TOOLS).ids
+    completion = tokenizer.encode(prefix + call + end, add_special_tokens=False)
+    reply = renderer.parse(prompt, completion, TIMED_TOOLS)
+    [parsed] = reply.tool_calls
+    assert parsed.status.value == "ok"
+    assert parsed.arguments == {"command": "sleep 5 && ls", "timeout": "30s"}
+    assert reply.native_message is not None
+
+
+@pytest.mark.parametrize("shape", sorted(EXPECTED))
+@pytest.mark.parametrize("path", [_continues_through_the_gateway, _continues_directly])
+async def test_a_deepseek_call_that_does_not_parse_continues_from_its_sampled_tokens(
+    deepseek_model, path, shape
+):
+    await path(deepseek_model, shape)
+
+
+def test_a_deepseek_value_its_type_cannot_read_reaches_the_tool(deepseek_model):
+    """The model marks ``30s`` as not a string, so the template's flag can't type it."""
+    tokenizer, renderer, _, prefix, end = deepseek_model
+    call = (
+        DEEPSEEK_CALL.format(name="bash")
+        + '<｜DSML｜ parameter name="command" string="true">sleep 5 && ls</｜DSML｜ parameter>\n'
+        + '<｜DSML｜ parameter name="timeout" string="false">30s</｜DSML｜ parameter>\n'
+        + "</｜DSML｜ invoke>\n</｜DSML｜ calls>"
     )
     prompt = renderer.render(ASK, TIMED_TOOLS).ids
     completion = tokenizer.encode(prefix + call + end, add_special_tokens=False)

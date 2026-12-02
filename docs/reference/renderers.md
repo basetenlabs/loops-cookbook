@@ -29,6 +29,7 @@ against the model's own chat template.
 
 | Model | Renderer | Why |
 | --- | --- | --- |
+| Kimi K3.1 Pro | `loops_cookbook.llm.renderer_extensions.kimi_k3:renderer` | Prime has no renderer for Kimi K3.1 Pro, whose prompts come from Python in the model's repository instead of a chat template. The cookbook's renderer writes the same tokens as that code. It reads replies by their control tokens, keeps each argument as the model wrote it, and extends a conversation from the sampled tokens. It renders text only. |
 | Muse Spark Open | `loops_cookbook.llm.renderer_extensions.muse_spark:renderer` | Prime has no renderer for this model's format. Prompts come from the model's chat template, and the cookbook's renderer adds the parser and the bridge. The template sets `current_date` to today by default, so set it in `renderer_chat_template_kwargs`. |
 | GLM-5.3, GLM-5.3-Flash | `loops_cookbook.llm.renderer_extensions.glm53:renderer` | Prime's GLM-5.3 renderers strip the whitespace that the template keeps around reasoning. Prime's Flash renderer writes one `<\|image\|>` per image, and the trainer needs one per vision token. The cookbook's renderer matches the template and the image processor. It also reads tool arguments as the template wrote them, as described below. |
 | Nemotron 3.5 Super VL (BF16, NVFP4) | `loops_cookbook.llm.renderer_extensions.nemotron:super_vl` | Prime doesn't recognise the model. Prime's Nemotron 3.5 renderer was written for 3.5 Lightning. It has no `medium_effort` option, and it renders an image that follows text differently from the template. The cookbook's renderer renders text and images as the template and the image processor do. It also reads tool arguments as the template wrote them. |
@@ -108,6 +109,15 @@ base_model = "org/model"
 renderer = "loops_cookbook.llm.factory:default_renderer"
 ```
 
+## A tokenizer that runs code from its repository
+
+Kimi K3.1 Pro's tokenizer is Python in the model's repository, so loading it runs that
+code. The cookbook loads such a tokenizer only from the repository commit whose code
+was reviewed, which `TRUSTED_TOKENIZER_REVISIONS` in `llm/factory.py` names. That
+pinned commit is the one exception to the rule that a config can't set a revision.
+Every other tokenizer runs no code from its repository. A tokenizer loaded from a local
+directory never runs repository code either, so Kimi K3.1 Pro can't load from one.
+
 ## A model whose tokenizer is published under another name
 
 The renderer needs the policy's Hugging Face tokenizer. By default, it loads the
@@ -185,9 +195,11 @@ depends on the model. For example, Qwen accepts `{ enable_thinking = false }`, a
 GLM-5.3 accepts `{ reasoning_effort = "high", clear_thinking = false }`. Nemotron 3
 Ultra and Nemotron 3.5 Super VL accept `{ medium_effort = true }`. DeepSeek-V4.1
 accepts `enable_thinking`, `drop_thinking`, and a `reasoning_effort` of `"low"`,
-`"high"`, `"max"` or a number from 1 to 100. There is no
-universal setting for keeping reasoning in the history. Each model's renderer decides
-how it renders earlier `reasoning_content`.
+`"high"`, `"max"` or a number from 1 to 100. Kimi K3.1 Pro accepts
+`{ thinking = false }` and `{ thinking_effort = "low" }`, where the effort is `low`,
+`high` or `max`, and it defaults to `max` as the model's own code does. Kimi K3.1 Pro
+refuses any other option. There is no universal setting for keeping reasoning in the
+history. Each model's renderer decides how it renders earlier `reasoning_content`.
 
 Prime's Qwen3.5, Qwen3.6 and Qwen3.8 renderers differ from the Qwen templates in one
 deliberate way. It applies when `enable_thinking = false` and `preserve_thinking` is
