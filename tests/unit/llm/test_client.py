@@ -75,12 +75,23 @@ async def test_the_run_supplies_sampling_policy_an_agent_did_not_state():
     """Policy is the run's decision; an agent only states what it needs to differ on."""
     sampler = ScriptedSampler()
     policy = SamplingPolicy(
-        temperature=0.3, top_k=20, top_p=0.95, max_generation_tokens=64, max_trajectory_tokens=4096
+        temperature=0.3,
+        top_k=20,
+        top_p=0.95,
+        min_p=0.05,
+        max_generation_tokens=64,
+        max_trajectory_tokens=4096,
     )
     conversation = direct_llm(sampler, Renderer(), sampling_policy=policy).conversation()
     await conversation.generate(messages=[{"role": "user", "content": "hello"}])
     first = sampler.params[0]
-    assert (first.temperature, first.top_k, first.top_p, first.max_tokens) == (0.3, 20, 0.95, 64)
+    assert (first.temperature, first.top_k, first.top_p, first.min_p, first.max_tokens) == (
+        0.3,
+        20,
+        0.95,
+        0.05,
+        64,
+    )
 
     # An agent with a reason to differ still can.
     await conversation.generate(

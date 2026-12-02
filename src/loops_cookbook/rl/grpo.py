@@ -36,6 +36,7 @@ class SamplingInputs:
     """
 
     temperature: float = 1.0
+    min_p: float = 0.0
     top_k: int = 0
     top_p: float = 1.0
 
@@ -43,7 +44,12 @@ class SamplingInputs:
     def of(cls, sample: Sample) -> SamplingInputs:
         """Return the settings ``sample`` was sampled with."""
         # The sampler keeps every token when top_k is 0 or below.
-        return cls(sample.temperature, max(sample.top_k, 0), sample.top_p)
+        return cls(
+            temperature=sample.temperature,
+            min_p=sample.min_p,
+            top_k=max(sample.top_k, 0),
+            top_p=sample.top_p,
+        )
 
     def loss_inputs(self) -> dict[str, float]:
         """Return each setting under the name of the trainer's loss input for it."""
@@ -51,6 +57,7 @@ class SamplingInputs:
             # A greedy generation has no distribution to match. At its temperature of 0,
             # the trainer would divide its logits by almost 0. At 1, the ratio stays bounded.
             "temperatures": float(self.temperature) if self.temperature > 0 else 1.0,
+            "min_p": float(self.min_p),
             "top_k": float(self.top_k),
             "top_p": float(self.top_p),
         }

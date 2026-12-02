@@ -343,6 +343,7 @@ class SamplingPolicy:
     temperature: float | None = None
     top_k: int | None = None
     top_p: float | None = None
+    min_p: float | None = None
     max_generation_tokens: int | None = None
     max_trajectory_tokens: int | None = None
 
@@ -627,6 +628,7 @@ class Conversation:
         max_tokens: int | None | _NotGiven = _NotGiven.VALUE,
         top_p: float | _NotGiven = _NotGiven.VALUE,
         top_k: int | _NotGiven = _NotGiven.VALUE,
+        min_p: float | _NotGiven = _NotGiven.VALUE,
         seed: int | None | _NotGiven = _NotGiven.VALUE,
         stop: str | list[str] | list[int] | None | _NotGiven = _NotGiven.VALUE,
         structured_outputs: Mapping[str, JsonValue] | None | _NotGiven = _NotGiven.VALUE,
@@ -653,6 +655,7 @@ class Conversation:
             "max_tokens": max_tokens,
             "top_p": top_p,
             "top_k": top_k,
+            "min_p": min_p,
             "seed": seed,
             "stop": stop,
             "structured_outputs": structured_outputs,
@@ -701,6 +704,8 @@ class Conversation:
                 kwargs.setdefault("top_k", policy.top_k)
             if policy.top_p is not None:
                 kwargs.setdefault("top_p", policy.top_p)
+            if policy.min_p is not None:
+                kwargs.setdefault("min_p", policy.min_p)
             if policy.max_generation_tokens is not None:
                 kwargs.setdefault("max_tokens", policy.max_generation_tokens)
         if max_trajectory_tokens is None:

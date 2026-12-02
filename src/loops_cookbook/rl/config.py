@@ -9,12 +9,10 @@ which is loaded from ``.env``.
 
 from __future__ import annotations
 
-import inspect
 import math
 import re
 from typing import Literal, Self
 
-from baseten.loops.sampling_client import SamplingClient
 from pydantic import Field, ValidationError, field_validator, model_validator
 
 from loops_cookbook import settings
@@ -154,8 +152,17 @@ class SamplingSettings(_Section):
         "sampler then draws only from the most likely tokens that together hold top_p of "
         "the probability. A request may set its own. When unset, the sampler keeps every "
         "token. The cookbook sends each generation's cut-offs to the trainer, as it does "
-        "the temperature. Prefer top_k for training, because vLLM's top-p, which the "
-        "sampler runs, can keep less probability than the trainer's.",
+        "the temperature. Prefer min_p and top_k for training, because vLLM's top-p, "
+        "which the sampler runs, can keep less probability than the trainer's.",
+    )
+    min_p: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description="The min-p cut-off for a generation whose request names none. The "
+        "sampler then draws only from the tokens whose probability is at least min_p "
+        "times that of the most likely token. A request may set its own. When unset or "
+        "0, the sampler keeps every token.",
     )
     max_generation_tokens: int = Field(
         ge=1,
@@ -266,14 +273,6 @@ def _loss_fn_config_keys() -> str:
         )
         for name, model in LOSS_FN_CONFIGS.items()
     )
-
-
-def sdk_captures_scores() -> bool:
-    """Return whether the installed Loops SDK can ask the sampler for score-centering evidence.
-
-    The SDK added the capture options in baseten-loops 0.37.
-    """
-    return "score_centering_samples" in inspect.signature(SamplingClient.sample_async).parameters
 
 
 DEFAULT_CAPTURE_TOP_K = 128
@@ -515,11 +514,6 @@ class TrainingSettings(_TrainingSettings):
                 'score_centered_reinforce takes only loss_aggregation = "sum". The '
                 "trainer would divide this loss by a different token count from the one "
                 f"{self.loss_aggregation} divides by"
-            )
-        if not sdk_captures_scores():
-            raise ValueError(
-                "score_centered_reinforce needs baseten-loops 0.37 or later, which can "
-                "ask the sampler for the evidence the loss reads"
             )
         return self
 

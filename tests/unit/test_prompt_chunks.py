@@ -233,6 +233,7 @@ async def test_datums_and_records_are_what_the_sent_model_inputs_made(conversati
             "temperature",
             "top_k",
             "top_p",
+            "min_p",
         ]
         if any(chunk.type != "encoded_text" for chunk in sent.chunks):
             keys.append("prompt_input")

@@ -17,7 +17,6 @@ from support.builders import (
     make_config,
     make_rollout,
     make_sample,
-    requires_score_capture,
 )
 from support.fakes import FakeClient, Future, scored_like_sampler
 
@@ -570,7 +569,6 @@ async def test_every_publication_records_samples_exactly_when_replay_is_on(loops
     assert loops_service.client.recorded == [replay, replay]
 
 
-@requires_score_capture
 async def test_score_centering_records_every_publication_without_router_replay(loops_service):
     """The loss reads the sampler's record of every generation, so every sampler the run
     publishes records, whatever router_replay says."""
@@ -581,7 +579,6 @@ async def test_score_centering_records_every_publication_without_router_replay(l
     assert loops_service.client.recorded == [True, True]
 
 
-@requires_score_capture
 @pytest.mark.parametrize(
     ("loss_fn_config", "sent"),
     [
@@ -613,7 +610,6 @@ def replay_refused():
     )
 
 
-@requires_score_capture
 async def test_score_centering_on_a_replaying_trainer_says_to_turn_on_router_replay():
     client = FakeClient()
     client.forward_backward_async = AsyncMock(side_effect=replay_refused())
@@ -622,7 +618,6 @@ async def test_score_centering_on_a_replaying_trainer_says_to_turn_on_router_rep
         await t.accumulate(datums(2, recorded=True))
 
 
-@requires_score_capture
 @pytest.mark.parametrize(
     "settings",
     [{**SCORE_CENTERED, "router_replay": True}, {"router_replay": True}],

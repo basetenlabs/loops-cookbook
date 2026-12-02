@@ -1049,13 +1049,14 @@ class Run:
             if warn_custom and sample.trainable and SamplingInputs.of(sample) != SamplingInputs():
                 warn_custom = False
                 logger.warning(
-                    "A training generation sampled with temperature %g, top_k %d and top_p "
-                    "%g. A custom loss gets the trainer's logprobs at temperature 1 over the "
-                    "full vocabulary, so every ratio between the two is biased. To train with "
-                    "a custom loss, sample at temperature 1 with no cut-off.",
+                    "A training generation sampled with temperature %g, top_k %d, top_p %g "
+                    "and min_p %g. A custom loss gets the trainer's logprobs at temperature 1 "
+                    "over the full vocabulary, so every ratio between the two is biased. To "
+                    "train with a custom loss, sample at temperature 1 with no cut-off.",
                     sample.temperature,
                     sample.top_k,
                     sample.top_p,
+                    sample.min_p,
                 )
             if config.output.trace == "off":
                 return
@@ -1161,6 +1162,7 @@ class Run:
                 temperature=config.sampling.temperature,
                 top_k=config.sampling.top_k,
                 top_p=config.sampling.top_p,
+                min_p=config.sampling.min_p,
                 max_generation_tokens=config.sampling.max_generation_tokens,
                 max_trajectory_tokens=config.trajectory_tokens,
             ),
@@ -1375,6 +1377,7 @@ class Run:
             "temperature": config.sampling.temperature,
             "top_k": config.sampling.top_k,
             "top_p": config.sampling.top_p,
+            "min_p": config.sampling.min_p,
             "max_generation_tokens": config.sampling.max_generation_tokens,
             "max_trajectory_tokens": config.sampling.max_trajectory_tokens,
         }
@@ -2247,6 +2250,7 @@ class Run:
                 temperature=config.sampling.temperature if temperature is None else temperature,
                 top_k=config.sampling.top_k,
                 top_p=config.sampling.top_p,
+                min_p=config.sampling.min_p,
                 max_generation_tokens=config.sampling.max_generation_tokens,
                 max_trajectory_tokens=config.trajectory_tokens,
             ),

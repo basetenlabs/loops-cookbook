@@ -364,7 +364,9 @@ async def check(config: Config, *, source: ConfigSource | None = None) -> CheckR
     """Run the CLI's preflight and return its observations after releasing resources."""
     # This comes first because a model Loops doesn't serve also fails the renderer's
     # download, with a less legible error.
-    model_check = await check_served_model(config.model)
+    model_check = await check_served_model(
+        config.model, serverless=config.compute.scope == "serverless"
+    )
     try:
         return await _preflight(config, _directory(source), model_check)
     except Exception as error:

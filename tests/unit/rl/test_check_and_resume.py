@@ -175,7 +175,7 @@ async def test_a_resume_reports_a_changed_tokenizer_or_renderer(
     assert f"Resuming with changed settings ({setting}" in caplog.text
 
 
-@pytest.mark.parametrize("setting,value", [("top_k", 20), ("top_p", 0.9)])
+@pytest.mark.parametrize("setting,value", [("top_k", 20), ("top_p", 0.9), ("min_p", 0.05)])
 async def test_a_resume_reports_a_changed_sampling_cut_off(settings, caplog, setting, value):
     with caplog.at_level("WARNING", logger="loops_cookbook.rl.run"):
         outcome, _, _ = await resumed_offline(settings, **{f"sampling.{setting}": value})

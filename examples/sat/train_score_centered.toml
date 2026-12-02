@@ -1,6 +1,5 @@
 # train.toml with Loops' score-centered REINFORCE loss instead of CISPO. The sampler
-# records every generation, and the loss reads those records. This needs baseten-loops
-# 0.37 or later.
+# records every generation, and the loss reads those records.
 # uv run loops run examples/sat/train_score_centered.toml
 
 recipe = "rl"

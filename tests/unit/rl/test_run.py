@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 from baseten.loops.models import SamplingParams
-from support.builders import SCORE_CENTERED, requires_score_capture
+from support.builders import SCORE_CENTERED
 from support.cancellation import (
     Gate,
     Landing,
@@ -575,7 +575,6 @@ class ScoreRecordingTrainer(MemoryTrainer):
         return response
 
 
-@requires_score_capture
 @pytest.mark.parametrize(("kl_coeff", "kl_weights"), [(0.0, False), (0.05, True)])
 async def test_score_centering_drops_an_unrecorded_row_and_trains_the_rest(
     rl_run, caplog, kl_coeff, kl_weights
@@ -614,7 +613,6 @@ async def test_score_centering_drops_an_unrecorded_row_and_trains_the_rest(
     assert [r["disposition"] for r in named] == ["trained"]
 
 
-@requires_score_capture
 async def test_a_group_without_any_recorded_row_to_train_is_unusable(rl_run, caplog):
     """A member that score centering can't train is a baseline only, like a member whose
     agent discarded every turn. A group of only those trains nothing."""

@@ -167,6 +167,7 @@ FIELDS = {
         "temperature",
         "top_k",
         "top_p",
+        "min_p",
     ),
     "Rollout": (
         "identity",

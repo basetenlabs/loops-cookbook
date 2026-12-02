@@ -349,7 +349,7 @@ wheels = [
 
 [[package]]
 name = "baseten-loops"
-version = "0.37.0"
+version = "0.38.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "baseten-bdn" },
@@ -364,9 +364,9 @@ dependencies = [
     { name = "transformers" },
     { name = "wandb" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a5/71/ee666cae33bdb193242a30fe7272a7dcf72ba827b7d847031a6d6d21a073/baseten_loops-0.37.0.tar.gz", hash = "sha256:f137006315d4e6ca0f1240b8b3f0ef71e21493442074c617db7ab48dd96786c4", size = 410070, upload-time = "2026-11-19T18:18:24.77Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f4/d0/06c14a86096a096fd2d5eb2f8da271c8ab69c9bda68536f12672229f706b/baseten_loops-0.38.0.tar.gz", hash = "sha256:680a33ed48ae9be36c0f17f10418ebfae0a5bef2e72d6de7a20584d88a0c4e37", size = 414575, upload-time = "2026-12-01T20:51:10.447Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ba/a9/8b4d317488790616c1d3e00566d5f7210e6416d69e4404f8ff69272c1de7/baseten_loops-0.37.0-py3-none-any.whl", hash = "sha256:222913ccbb9b60df3baafb4197a6f9d2ceec728b65e7f0c13a6c28224be94cf9", size = 126409, upload-time = "2026-11-19T18:18:23.248Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/1b/d26dee2edcd34943dd35ed41085a265190451b2cabe3efb5cb600b855551/baseten_loops-0.38.0-py3-none-any.whl", hash = "sha256:4ca579f2267a05599d0427b432c61d70bc56a8567a131fc87785b2b74e50886c", size = 128071, upload-time = "2026-12-01T20:51:09.191Z" },
 ]
 
 [package.optional-dependencies]
@@ -443,8 +443,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.4" },
-    { name = "baseten-loops", specifier = ">=0.34.0,<0.38" },
-    { name = "baseten-loops", extras = ["torch"], marker = "extra == 'custom-loss'", specifier = ">=0.34.0,<0.38" },
+    { name = "baseten-loops", specifier = ">=0.38.0,<0.39" },
+    { name = "baseten-loops", extras = ["torch"], marker = "extra == 'custom-loss'", specifier = ">=0.38.0,<0.39" },
     { name = "blaxel", marker = "extra == 'blaxel'", specifier = ">=0.4.20,<0.5" },
     { name = "blaxel", marker = "extra == 'harbor-blaxel'", specifier = ">=0.4.20,<0.5" },
     { name = "daytona", marker = "extra == 'daytona'", specifier = ">=0.220.0,<0.227" },
