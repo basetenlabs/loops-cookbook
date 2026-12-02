@@ -14,8 +14,6 @@ from pathlib import Path
 import pytest
 from support.builders import task_file
 
-from loops_cookbook.rl.config import sdk_captures_scores
-
 ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = sorted(
     path
@@ -35,16 +33,9 @@ def skip_without_litellm(path):
         pytest.skip("LiteLLM comes with the Harbor extras")
 
 
-def skip_without_score_capture(path):
-    """The SDK can ask for score capture from baseten-loops 0.37, and check refuses the loss before."""
-    if "score_centered_reinforce" in path.read_text() and not sdk_captures_scores():
-        pytest.skip("score capture needs baseten-loops 0.37")
-
-
 @pytest.mark.parametrize("path", CONFIGS, ids=[str(p.relative_to(ROOT)) for p in CONFIGS])
 def test_the_config_passes_check(path, loops_check):
     skip_without_litellm(path)
-    skip_without_score_capture(path)
     if "harbor" in path.read_text() and importlib.util.find_spec("harbor") is None:
         pytest.skip("needs the harbor extra")
     code, out, err = loops_check(path, cwd=ROOT)
@@ -160,7 +151,6 @@ def test_the_config_passes_check_with_every_setting_uncommented(path, loops_chec
     accepts, so each one sits in the table that owns the setting."""
     if "harbor" in path.read_text() and importlib.util.find_spec("harbor") is None:
         pytest.skip("needs the harbor extra")
-    skip_without_score_capture(path)
     text, _ = _uncommented(path.read_text())
     home = TEMPLATE_HOME if path == TEMPLATE else path.parent
     # A copy of the config's directory, where it sits in the repository, so its

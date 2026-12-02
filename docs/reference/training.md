@@ -59,9 +59,9 @@ training row is a Loops datum together with the positions it trains:
 - `advantages` holds the rollout's advantage at the actions and 0 everywhere else.
 - `logprobs` holds the behavior logprobs, which are the logprobs the sampler reported.
   The loss uses them for the importance ratio.
-- `temperatures`, `top_k` and `top_p` hold the temperature and the cut-offs that each
-  action was sampled with. A row carries them only when a generation in the batch used
-  something other than temperature 1 with no cut-off.
+- `temperatures`, `min_p`, `top_k` and `top_p` hold the temperature and the cut-offs
+  that each action was sampled with. A row carries them only when a generation in the
+  batch used something other than temperature 1 with no cut-off.
   [Temperature and cut-offs](#temperature-and-cut-offs) explains why.
 
 When `[model] max_seq_len` is set, it bounds the length of each datum. A longer chain
@@ -79,12 +79,18 @@ three cases:
 - `max_seq_len` is above what Loops enables for the model.
 
 When the model passes, `loops check` prints
-`Loops model: <name>; max_seq_len <n> (enabled up to <m>)`. Sometimes the check can't
-run, because `BASETEN_API_KEY` isn't set, Loops can't be reached in 15 seconds, or Loops
-answers with anything other than 200 or a rejected key. Then `loops check` prints that
-the model was not checked and why, and it passes, so you can still check a config
-offline. A key that Loops rejects with 401 or 403 is refused, because `loops run` would
-fail on it too. `loops run` makes the same check before it provisions the trainer.
+`Loops model: <name>; max_seq_len <n> (enabled up to <m>)`. For a serverless run, the
+line also lists the model's serverless prices for your workspace, in US dollars per
+million tokens. It lists the prefill price, the cached prefill price, the sampling
+price and the training price, and it leaves out any price that Loops doesn't send. The
+check doesn't estimate what the run will cost.
+
+Sometimes the check can't run, because `BASETEN_API_KEY` isn't set, Loops can't be
+reached in 15 seconds, or Loops answers with anything other than 200 or a rejected
+key. Then `loops check` prints that the model was not checked and why, and it passes,
+so you can still check a config offline. A key that Loops rejects with 401 or 403 is
+refused, because `loops run` would fail on it too. `loops run` makes the same check
+before it provisions the trainer.
 
 **Router replay (R3).** For a mixture-of-experts model, router replay lets the trainer
 replay the exact expert routes that the sampler used. It is off by default. Set
@@ -571,30 +577,37 @@ Set the run's temperature and cut-offs in `[sampling]`:
 
 ```toml
 [sampling]
-temperature = 0.8
+temperature = 1.0
+min_p = 0.05
 top_k = 20
 ```
 
-Every generation whose request doesn't name its own uses these values. The cut-offs
-are unset by default, so the sampler keeps every token. A request may sample with a
-temperature other than 1, or with a cut-off. A top-k
-cut-off keeps only the k most likely tokens. A top-p cut-off keeps the most likely
-tokens until their probability adds up to p. The Loops sampler reports each token's
-logprob after the temperature and the cut-offs, renormalized over the tokens that
-survive. The trainer scores at temperature 1 over the full vocabulary unless it is told
-otherwise. Without the settings, its logprobs and the sampler's describe different
-distributions, and every importance ratio is biased. A cut-off alone makes each ratio
-read low, by the probability mass that the cut-off dropped.
+Every generation whose request doesn't name its own uses these values. The cut-offs are
+unset by default, so the sampler keeps every token. A request may sample with a
+temperature other than 1, or with a cut-off. A min-p cut-off keeps only the tokens whose
+probability is at least `min_p` times that of the most likely token. A top-k cut-off
+keeps only the k most likely tokens. A top-p cut-off keeps the most likely tokens until
+their probability adds up to p. The
+[Loops min-p guide](https://docs.baseten.co/loops/min-p-sampling) explains min-p
+sampling and how it lets you sample at a higher temperature.
 
-So the cookbook records the temperature, `top_k` and `top_p` of every generation, and
-it sends them to the trainer as per-token loss inputs named `temperatures`, `top_k`
-and `top_p`. You don't set anything. An action takes the settings of the generation
-that sampled it. Every other position takes the neutral value, which is temperature 1,
-`top_k` 0 and `top_p` 1. Loops refuses a request in which some datums carry an input
-and others don't. So when any row in a batch needs an input, the cookbook adds it to
-every row of the batch, neutral where nothing set it. The SDK may split a large batch
-into several requests, and each of them keeps that rule. When every generation in a
-batch sampled at temperature 1 with no cut-off, the rows carry none of these inputs.
+The Loops sampler reports each token's logprob after the temperature and the cut-offs,
+renormalized over the tokens that survive. The trainer scores at temperature 1 over the
+full vocabulary unless it is told otherwise. Without the settings, its logprobs and the
+sampler's describe different distributions, and every importance ratio is biased. A
+cut-off alone makes each ratio read low, by the probability mass that the cut-off
+dropped.
+
+So the cookbook records the temperature, `min_p`, `top_k` and `top_p` of every
+generation, and it sends them to the trainer as per-token loss inputs named
+`temperatures`, `min_p`, `top_k` and `top_p`. You don't set anything. An action takes
+the settings of the generation that sampled it. Every other position takes the neutral
+value, which is temperature 1, `min_p` 0, `top_k` 0 and `top_p` 1. Loops refuses a
+request in which some datums carry an input and others don't. So when any row in a batch
+needs an input, the cookbook adds it to every row of the batch, neutral where nothing
+set it. The SDK may split a large batch into several requests, and each of them keeps
+that rule. When every generation in a batch sampled at temperature 1 with no cut-off,
+the rows carry none of these inputs.
 
 A greedy generation, sampled at temperature 0, has no distribution for the trainer to
 match. The cookbook scores it at temperature 1.
@@ -611,9 +624,10 @@ constraint before it reports logprobs, so its logprobs cover only the tokens the
 constraint allowed. The trainer can't apply that constraint, so the ratios read low at
 constrained tokens. Avoid structured output on the generations you train on.
 
-Prefer `top_k` to `top_p` on the generations you train on. The Loops sampler runs
-vLLM, and vLLM's top-p can keep less than `top_p` of the probability. The trainer's
-top-p then keeps tokens that the sampler couldn't draw, so the ratios read low. The
+Prefer `min_p` and `top_k` to `top_p` on the generations you train on. The Loops
+sampler runs vLLM, and vLLM's top-p can keep less than `top_p` of the probability. The
+trainer's top-p then keeps tokens that the sampler couldn't draw, so the ratios read
+low. The
 [Loops cut-off guide](https://docs.baseten.co/loops/min-p-sampling#match-the-cut-off-in-rl-losses-4)
 explains this.
 
@@ -663,9 +677,13 @@ The default of 128 comes from
 In that paper, the 128 most likely tokens held more than 99.9% of the sampler's
 probability in almost every setting. Capturing 32 or 128 tokens trained as well as
 centering over the full vocabulary. Choose `samples` when the distribution is flat,
-because then no small set of tokens holds most of the probability. When you also sample with a `top_k` cut-off, set `capture_top_k`
-to at least that value. The capture then covers every token the sampler could draw, so
-the estimate is exact.
+because then no small set of tokens holds most of the probability.
+
+To make the estimate exact, sample with a `[sampling].top_k` cut-off no larger than
+`capture_top_k`. The capture then covers every token the sampler could draw. A `min_p`
+cut-off alone doesn't guarantee this. It keeps each token whose probability is at least
+`min_p` times the most likely token's, so a flat distribution can keep far more tokens
+than the capture holds.
 [examples/sat/train_score_centered.toml](../../examples/sat/train_score_centered.toml)
 trains the SAT example with this loss.
 
@@ -707,8 +725,6 @@ compute something else:
 - It refuses `has_images = true`, because Loops can't record an image prompt.
 - It refuses a `[training.score_centering]` table that sets both modes, and the table
   with any other loss.
-- It refuses the loss when the installed `baseten-loops` is older than 0.37, which can't
-  ask the sampler for the evidence.
 
 ### Loss aggregation
 

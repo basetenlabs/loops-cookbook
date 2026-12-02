@@ -690,10 +690,12 @@ class Sample:
     top_k: int = -1
     """The top-k cut-off the sampler used. A value of 0 or below keeps every token."""
     top_p: float = 1.0
-    """The top-p cut-off the sampler used. A value of 1 keeps every token.
+    """The top-p cut-off the sampler used. A value of 1 keeps every token."""
+    min_p: float = 0.0
+    """The min-p cut-off the sampler used. A value of 0 keeps every token.
 
     The sampler reports each logprob after its temperature and cut-offs, so the trainer
-    needs these three values to score the same distribution. Each is one number for the
+    needs these four values to score the same distribution. Each is one number for the
     whole generation. A sample built without them, such as one from before they were
     recorded, reads as sampled at temperature 1 with no cut-off."""
 
@@ -767,6 +769,8 @@ class Sample:
             raise TrajectoryError("top_k must be an integer")
         if type(self.top_p) not in (int, float) or not 0 < self.top_p <= 1:
             raise TrajectoryError("top_p must be a number above 0 and at most 1")
+        if type(self.min_p) not in (int, float) or not 0 <= self.min_p <= 1:
+            raise TrajectoryError("min_p must be a number from 0 to 1")
 
 
 @dataclass(frozen=True, slots=True)

@@ -393,9 +393,11 @@ def _sampling_params(request: ChatRequest, policy: SamplingPolicy) -> SamplingPa
     top_p = sampling.top_p if sampling.top_p is not None else policy.top_p
     if top_p is not None:
         params.top_p = top_p
-    # The OpenAI API has no top_k, so only the run's default can set it.
+    # The OpenAI API has no top_k or min_p, so only the run's defaults can set them.
     if policy.top_k is not None:
         params.top_k = policy.top_k
+    if policy.min_p is not None:
+        params.min_p = policy.min_p
     if sampling.seed is not None:
         params.seed = sampling.seed
     if sampling.stop is not None:

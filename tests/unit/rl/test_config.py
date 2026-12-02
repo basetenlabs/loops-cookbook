@@ -13,7 +13,6 @@ from support.builders import (
     SCORE_CENTERED,
     config_values,
     make_config,
-    requires_score_capture,
 )
 from support.configs import MINIMAL, write_toml
 
@@ -459,7 +458,6 @@ def test_invalid_aggregation_is_rejected_before_training(training, error):
         make_config(**training)
 
 
-@requires_score_capture
 @pytest.mark.parametrize(
     ("capture", "options"),
     [
@@ -485,7 +483,6 @@ def test_score_centering_takes_one_capture_mode_within_the_samplers_bounds(captu
     assert training.kl_coeff == 0.01
 
 
-@requires_score_capture
 @pytest.mark.parametrize(
     ("overrides", "error"),
     [
@@ -521,14 +518,6 @@ def test_score_centering_takes_one_capture_mode_within_the_samplers_bounds(captu
 def test_score_centering_is_refused_where_the_trainer_would_refuse_it(overrides, error):
     with pytest.raises(ValidationError, match=error):
         make_config(**{**SCORE_CENTERED, **overrides})
-
-
-def test_score_centering_is_refused_on_an_sdk_that_cannot_ask_for_capture(monkeypatch):
-    from loops_cookbook.rl import config as config_module
-
-    monkeypatch.setattr(config_module, "sdk_captures_scores", lambda: False)
-    with pytest.raises(ValidationError, match="baseten-loops 0.37"):
-        make_config(**SCORE_CENTERED)
 
 
 def test_other_losses_leave_the_sampler_unrecorded_unless_replay_is_on():

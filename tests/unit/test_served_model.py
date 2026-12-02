@@ -250,3 +250,45 @@ async def test_a_client_whose_own_settings_are_wrong_fails_the_check(loops, monk
     monkeypatch.setattr("loops_cookbook.trainer.ServiceClient", refuse)
     with pytest.raises(ValueError, match="reserch"):
         await check_served_model(ModelSettings(lora_rank=32, base_model=NEMOTRON))
+
+
+PRICING = {
+    "cost_per_million_uncached_prefill_tokens": 0.3,
+    "cost_per_million_cached_prefill_tokens": 0.03,
+    "cost_per_million_sample_tokens": 1.2,
+    "cost_per_million_train_tokens": 0.9,
+}
+
+
+async def test_a_serverless_run_reports_the_models_serverless_prices(loops):
+    loops.models = [{**served(NEMOTRON), "serverless": True, "serverless_pricing": PRICING}]
+
+    line = await check_served_model(
+        ModelSettings(lora_rank=32, base_model=NEMOTRON), serverless=True
+    )
+
+    assert line == (
+        f"Loops model: {NEMOTRON}; max_seq_len model default (enabled up to 262144); "
+        "serverless prices per million tokens: prefill $0.3 (cached $0.03), sampling $1.2, "
+        "training $0.9"
+    )
+
+
+async def test_a_serverless_run_leaves_out_the_meters_loops_does_not_price(loops):
+    pricing = {**PRICING, "cost_per_million_cached_prefill_tokens": None}
+    pricing["cost_per_million_train_tokens"] = None
+    loops.models = [{**served(NEMOTRON), "serverless": True, "serverless_pricing": pricing}]
+
+    line = await check_served_model(
+        ModelSettings(lora_rank=32, base_model=NEMOTRON), serverless=True
+    )
+
+    assert line.endswith("serverless prices per million tokens: prefill $0.3, sampling $1.2")
+
+
+async def test_a_dedicated_run_ignores_serverless_availability_and_prices(loops):
+    loops.models = [{**served(NEMOTRON), "serverless": False, "serverless_pricing": PRICING}]
+
+    line = await check_served_model(ModelSettings(lora_rank=32, base_model=NEMOTRON))
+
+    assert line == f"Loops model: {NEMOTRON}; max_seq_len model default (enabled up to 262144)"

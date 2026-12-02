@@ -5,11 +5,9 @@ from __future__ import annotations
 from hashlib import sha256
 from typing import Any
 
-import pytest
 from baseten.loops.models import ModelInput
 
 from loops_cookbook.evidence import AttemptIdentity, PromptChunks, Rollout, Sample, TaskRef
-from loops_cookbook.rl.config import sdk_captures_scores
 
 # The smallest configuration the model accepts: every mandatory setting, and the rollout
 # clock a rollout runtime that derives none needs.
@@ -49,12 +47,6 @@ SCORE_CENTERED: dict[str, Any] = {
     "loss_fn": "score_centered_reinforce",
     "training.score_centering": {"samples": 8},
 }
-
-# The SDK can ask for score capture from baseten-loops 0.37, and the cookbook still
-# supports earlier releases, where such a config is refused.
-requires_score_capture = pytest.mark.skipif(
-    not sdk_captures_scores(), reason="score capture needs baseten-loops 0.37"
-)
 
 
 def _paths() -> dict[str, str | None]:

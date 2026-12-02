@@ -26,8 +26,8 @@ from loops_cookbook.runtime.api import EpisodeResult
 
 from .conftest import TASK_DIGEST, MemoryRuntime
 
-INPUTS = ("temperatures", "top_k", "top_p")
-NEUTRAL = {"temperatures": 1.0, "top_k": 0.0, "top_p": 1.0}
+INPUTS = ("temperatures", "min_p", "top_k", "top_p")
+NEUTRAL = {"temperatures": 1.0, "min_p": 0.0, "top_k": 0.0, "top_p": 1.0}
 
 
 def generation(identity, prompt, completion, **sampling):
@@ -89,12 +89,13 @@ def test_a_temperature_reaches_every_datum_and_only_the_actions_take_it():
 
 
 def test_each_turn_of_a_chain_takes_its_own_settings_and_the_tool_results_stay_neutral():
-    first = generation("a", [1, 2], [3, 4], temperature=0.5, top_k=20)
+    first = generation("a", [1, 2], [3, 4], temperature=0.5, top_k=20, min_p=0.25)
     # The environment adds token 9 before the second turn.
     second = generation("b", [1, 2, 3, 4, 9], [5, 6], top_p=0.9)
     (row,) = rows_of([first, second])
     assert row.actions == ((1, 3), (4, 6))
     assert column(row, "temperatures") == [1.0, 0.5, 0.5, 1.0, 1.0, 1.0]
+    assert column(row, "min_p") == [0.0, 0.25, 0.25, 0.0, 0.0, 0.0]
     assert column(row, "top_k") == [0.0, 20.0, 20.0, 0.0, 0.0, 0.0]
     assert column(row, "top_p") == [1.0, 1.0, 1.0, 1.0, 0.9, 0.9]
 
@@ -185,13 +186,17 @@ async def test_a_run_sends_each_generations_temperature_on_every_datum(rl_run):
 
 
 async def test_the_runs_cut_offs_reach_the_sampler_and_the_trainer(rl_run):
-    """[sampling] top_k and top_p apply to every generation whose request names none."""
-    run, trainer, _ = rl_run(max_steps=1, **{"sampling.top_k": 20, "sampling.top_p": 0.95})
+    """[sampling] cut-offs apply to every generation whose request names none."""
+    run, trainer, _ = rl_run(
+        max_steps=1,
+        **{"sampling.top_k": 20, "sampling.top_p": 0.95, "sampling.min_p": 0.05},
+    )
     assert (await asyncio.wait_for(run.execute(), timeout=5)).ok
     (rows,) = trainer.rows
-    assert all(carried(row) == {"top_k", "top_p"} for row in rows)
+    assert all(carried(row) == {"min_p", "top_k", "top_p"} for row in rows)
     assert {value for row in rows for value in column(row, "top_k")} == {20.0}
     assert {round(value, 4) for row in rows for value in column(row, "top_p")} == {0.95}
+    assert {round(value, 4) for row in rows for value in column(row, "min_p")} == {0.05}
 
 
 class CutOffMetric(FakeClient):
@@ -246,17 +251,20 @@ async def test_a_custom_loss_warns_once_about_a_temperature_it_cannot_match(
 
 
 def test_a_generation_records_the_settings_it_was_sampled_with():
-    sample = generation("a", [1, 2], [3], temperature=0.7, top_k=50, top_p=0.95)
+    sample = generation("a", [1, 2], [3], temperature=0.7, top_k=50, top_p=0.95, min_p=0.05)
     record = sample_record(sample, tokens=False)
-    assert (record["temperature"], record["top_k"], record["top_p"]) == (0.7, 50, 0.95)
+    recorded = (record["temperature"], record["top_k"], record["top_p"], record["min_p"])
+    assert recorded == (0.7, 50, 0.95, 0.05)
     restored = pickle.loads(pickle.dumps(sample))
-    assert (restored.temperature, restored.top_k, restored.top_p) == (0.7, 50, 0.95)
+    assert (restored.temperature, restored.top_k, restored.top_p, restored.min_p) == recorded
 
 
 def test_a_generation_recorded_before_the_settings_were_reads_as_neutral():
     record = sample_record(generation("a", [1, 2], [3]), tokens=True)
     old = {
-        key: value for key, value in record.items() if key not in ("temperature", "top_k", "top_p")
+        key: value
+        for key, value in record.items()
+        if key not in ("temperature", "top_k", "top_p", "min_p")
     }
     sample = Sample(
         **{
@@ -264,7 +272,7 @@ def test_a_generation_recorded_before_the_settings_were_reads_as_neutral():
             "prompt_chunks": generation("a", [1, 2], [3]).prompt_chunks,
         }
     )
-    assert (sample.temperature, sample.top_k, sample.top_p) == (1.0, -1, 1.0)
+    assert (sample.temperature, sample.top_k, sample.top_p, sample.min_p) == (1.0, -1, 1.0, 0.0)
     assert all(carried(row) == set() for row in rows_of([sample]))
 
 
@@ -275,6 +283,8 @@ def test_a_generation_recorded_before_the_settings_were_reads_as_neutral():
         {"temperature": float("inf")},
         {"top_p": 0.0},
         {"top_p": 1.5},
+        {"min_p": -0.1},
+        {"min_p": 1.5},
         {"top_k": 1.5},
     ],
 )

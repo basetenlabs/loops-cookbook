@@ -23,6 +23,7 @@ from typing import Any, NoReturn
 
 import httpx
 from baseten.loops import (
+    ServerlessPricing,
     ServiceClient,
     SupportedModel,
 )
@@ -94,7 +95,9 @@ _CAPABILITIES_TIMEOUT = 15.0
 """Seconds the capabilities request may take. Opening the session does not count toward it."""
 
 
-async def check_served_model(model: ModelSettings, service: ServiceClient | None = None) -> str:
+async def check_served_model(
+    model: ModelSettings, service: ServiceClient | None = None, *, serverless: bool = False
+) -> str:
     """Ask Loops whether it serves ``model`` at its ``max_seq_len``, and return the line to report.
 
     The check is read-only, and it calls ``service.get_server_capabilities_async()``.
@@ -102,7 +105,8 @@ async def check_served_model(model: ModelSettings, service: ServiceClient | None
     session is a record that holds no compute and needs no cleanup.
 
     A model that Loops does not list, has not enabled, or cannot hold at
-    ``max_seq_len`` is refused with ``ValueError``. A key that Loops rejects is refused
+    ``max_seq_len`` is refused with ``ValueError``. When ``serverless`` is true, the line
+    also reports the model's serverless prices. A key that Loops rejects is refused
     with ``CredentialsError``. ``run`` would fail on either after provisioning began.
     When Loops is out of reach, the line reports that and the check passes, so a config
     can be checked offline. Out of reach means no key, a network error, no answer in 15
@@ -150,6 +154,7 @@ async def check_served_model(model: ModelSettings, service: ServiceClient | None
         )
     if not entry.enabled:
         raise ValueError(f"[model] base_model {name!r} is not enabled on Loops{_why(entry)}")
+    prices = _prices(entry.serverless_pricing) if serverless else ""
     # There are two ceilings. ``max_seq_len`` is what Loops supports, and
     # ``max_enabled_seq_len`` is what this workspace's approved hardware reaches. An
     # older server sends only the first. A length must fit under both.
@@ -157,7 +162,7 @@ async def check_served_model(model: ModelSettings, service: ServiceClient | None
     ceilings = [c for c in (supported, entry.max_enabled_seq_len) if c is not None]
     limit = min(ceilings) if ceilings else None
     if limit is None:
-        return f"Loops model: {name}; max_seq_len {model.max_seq_len or 'model default'}"
+        return f"Loops model: {name}; max_seq_len {model.max_seq_len or 'model default'}{prices}"
     wanted = model.max_seq_len
     if wanted is not None and wanted > limit:
         if supported is not None and wanted <= supported:
@@ -173,8 +178,32 @@ async def check_served_model(model: ModelSettings, service: ServiceClient | None
         )
     return (
         f"Loops model: {name}; max_seq_len {model.max_seq_len or 'model default'} "
-        f"(enabled up to {limit})"
+        f"(enabled up to {limit}){prices}"
     )
+
+
+def _prices(pricing: ServerlessPricing | None) -> str:
+    """Return the model's serverless prices as a suffix for the report, leaving out unpriced meters."""
+    if pricing is None:
+        return ""
+    prefill = pricing.cost_per_million_uncached_prefill_tokens
+    cached = pricing.cost_per_million_cached_prefill_tokens
+    parts = []
+    if prefill is not None:
+        parts.append(
+            f"prefill ${prefill:g}" + (f" (cached ${cached:g})" if cached is not None else "")
+        )
+    elif cached is not None:
+        parts.append(f"cached prefill ${cached:g}")
+    for label, price in (
+        ("sampling", pricing.cost_per_million_sample_tokens),
+        ("training", pricing.cost_per_million_train_tokens),
+    ):
+        if price is not None:
+            parts.append(f"{label} ${price:g}")
+    if not parts:
+        return ""
+    return "; serverless prices per million tokens: " + ", ".join(parts)
 
 
 def _why(entry: SupportedModel) -> str:
@@ -407,7 +436,12 @@ class LoopsTrainer:
     ) -> TrainingClient:
         """Create the training client. A cancelled start still owns what it created."""
         service = self.connect()
-        logger.info("%s", await check_served_model(self._model, service))
+        logger.info(
+            "%s",
+            await check_served_model(
+                self._model, service, serverless=self._compute.scope == "serverless"
+            ),
+        )
 
         async def provision() -> None:
             self.client = await in_thread(
