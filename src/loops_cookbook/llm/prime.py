@@ -159,9 +159,13 @@ class PrimeRenderer:
         """Count the completion's tokens before its reasoning closed.
 
         The count is all of them when the reasoning never closed, and 0 without
-        reasoning. It is ``None`` when this renderer has no single-token ``</think>``
-        to find.
+        reasoning. A cookbook renderer that counts its own, because its reasoning does
+        not close on one token, is asked. Otherwise it is ``None`` when this renderer
+        has no single-token ``</think>`` to find.
         """
+        own = getattr(self._renderer, "reasoning_tokens", None)
+        if callable(own):
+            return own(list(completion_ids), parsed)
         end = getattr(self._renderer, "_think_end", None)
         if not isinstance(end, int):
             return None

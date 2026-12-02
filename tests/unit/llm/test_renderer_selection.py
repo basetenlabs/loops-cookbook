@@ -103,6 +103,33 @@ def test_a_repo_id_never_loads_a_directory_of_the_same_name(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "moonshotai/Kimi-K3.1-Pro",
+            {"revision": "d9e99b0792a5e93b78ea9bea62a68167e36ddd9e", "trust_remote_code": True},
+        ),
+        ("moonshotai/kimi-k3.1-pro", {}),
+        ("org/any-model", {}),
+    ],
+    ids=["a pinned repo", "the pinned name in another case", "any other repo"],
+)
+def test_only_a_pinned_repo_runs_its_tokenizer_code_at_its_commit(monkeypatch, source, expected):
+    import transformers
+
+    from loops_cookbook.llm.factory import load_tokenizer
+
+    calls = []
+    monkeypatch.setattr(
+        transformers.AutoTokenizer,
+        "from_pretrained",
+        lambda name, **kwargs: calls.append((name, kwargs)),
+    )
+    load_tokenizer(source)
+    assert calls == [(source, expected)]
+
+
+@pytest.mark.parametrize(
     "path,match",
     [
         ("nocolon", "module:callable"),

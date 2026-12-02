@@ -48,12 +48,47 @@ _DSML = re.compile(
     r'<｜DSML｜ parameter name="([^"]*)" string="(?:true|false)">(.*?)</｜DSML｜ parameter>',
     re.DOTALL,
 )
+# Kimi K3 writes <|open|>argument key="k" type="t"<|sep|>v<|close|>argument<|sep|> with
+# the key's & and " escaped; a value ends only at a close followed by the next argument
+# or the call's end.
+_KIMI = re.compile(
+    r'<\|open\|>argument key="([^"]*)"[^<]*?<\|sep\|>(.*?)<\|close\|>argument<\|sep\|>'
+    r"(?=\s*(?:<\|open\|>argument |<\|close\|>call<\|sep\|>|\Z))",
+    re.DOTALL,
+)
+# Or the whole arguments as one <|open|>json type="object"<|sep|>{...}<|close|>json<|sep|>.
+_KIMI_JSON = re.compile(
+    r"<\|open\|>json[^<]*?<\|sep\|>(.*)<\|close\|>json<\|sep\|>\s*<\|close\|>call<\|sep\|>",
+    re.DOTALL,
+)
 
 # Qwen3.5 and Nemotron templates write these spellings; Qwen3.8 writes them at times.
 _PYTHON_SCALARS = {"True": True, "False": False, "None": None}
 
 
+def _json_entries(text: str) -> dict[str, str]:
+    """A whole-arguments JSON object's entries as written: a string as its text, any
+    other value as its JSON, which ``arrival`` compares as JSON."""
+    try:
+        whole = json.loads(text)
+    except ValueError:
+        return {}
+    if not isinstance(whole, dict):
+        return {}
+    return {
+        str(key): value if isinstance(value, str) else json.dumps(value)
+        for key, value in whole.items()
+    }
+
+
 def written(raw: str) -> dict[str, str]:
+    # A Kimi call is told by its own opening marker, since its values may quote any
+    # other model's markup.
+    if raw.lstrip().startswith("<|open|>call"):
+        if block := _KIMI_JSON.search(raw):
+            return _json_entries(block[1])
+        pairs = _KIMI.findall(raw)
+        return {key.replace("&quot;", '"').replace("&amp;", "&"): value for key, value in pairs}
     if pairs := _GLM.findall(raw):
         return {key.strip(): value for key, value in pairs}  # the renderer strips a key
     if pairs := _XML.findall(raw):

@@ -8,6 +8,7 @@ receives, chunk structure included, and every sample must be byte-identical.
 
 import asyncio
 import functools
+import itertools
 import random
 import sys
 import threading
@@ -241,6 +242,90 @@ async def test_real_renders_bridges_and_parses_write_nothing_to_the_shared_token
     tokenizer, renderer, prefix = tool_call_model
     call = "<tool_call>\n<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>\n</tool_call>"
     reply = tokenizer.encode(prefix + call + "<|im_end|>", add_special_tokens=False)
+    backend = tokenizer._tokenizer
+    writes = record_writes(tokenizer)
+    pool = RenderPool(4)
+    try:
+        pooled = Renderers(renderer, pool=pool)
+        await asyncio.gather(*(_conversation(pooled, reply, seed) for seed in range(4)))
+    finally:
+        pool.close()
+        tokenizer._tokenizer = backend
+    assert writes == []
+
+
+async def test_pooled_kimi_renders_match_the_loop_byte_for_byte(kimi_tokenizer):
+    """Kimi K3.1 Pro's tokenizer is tiktoken, which keeps no per-call state to share.
+
+    The results carry no tool name, so each bridge names them by the sampled call.
+    """
+    from loops_cookbook.llm.factory import create_renderer
+
+    renderer = create_renderer(kimi_tokenizer.name_or_path, tokenizer=kimi_tokenizer)
+    reply = kimi_tokenizer.encode(
+        "Run it.<|close|>think<|sep|><|open|>response<|sep|><|close|>response<|sep|>"
+        '<|open|>tools<|sep|><|open|>call tool="bash" index="1"<|sep|>'
+        '<|open|>argument key="command" type="string"<|sep|>ls<|close|>argument<|sep|>'
+        "<|close|>call<|sep|><|close|>tools<|sep|><|close|>message<|sep|><|end_of_msg|>",
+        add_special_tokens=False,
+    )
+    assert renderer.thread_safe
+    on_loop = Renderers(renderer)
+    expected = [await _conversation(on_loop, reply, seed) for seed in range(CONVERSATIONS)]
+    pool = RenderPool(4)
+    try:
+        pooled = Renderers(renderer, pool=pool)
+        got = await asyncio.gather(
+            *(_conversation(pooled, reply, seed) for seed in range(CONVERSATIONS))
+        )
+    finally:
+        pool.close()
+    assert got == expected
+    # Each turn's prompt extends the last sample's tokens, so the bridge ran every time.
+    for _, samples in got:
+        for (prompt, completion), (following, _) in itertools.pairwise(samples):
+            assert following[: len(prompt) + len(completion)] == prompt + completion
+
+
+DEEPSEEK_REPLY = (
+    'Run it.</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="bash">\n'
+    '<｜DSML｜ parameter name="command" string="true">ls</｜DSML｜ parameter>\n'
+    "</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜>"
+)
+
+
+async def test_pooled_deepseek_renders_match_the_loop_byte_for_byte(deepseek_v41):
+    """DeepSeek-V4.1 tokenizes with offsets, through the backend that the threads share."""
+    from loops_cookbook.llm.factory import create_renderer
+
+    _, tokenizer, _ = deepseek_v41
+    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+    reply = tokenizer.encode(DEEPSEEK_REPLY, add_special_tokens=False)
+    on_loop = Renderers(renderer)
+    expected = [await _conversation(on_loop, reply, seed) for seed in range(CONVERSATIONS)]
+    pool = RenderPool(4)
+    try:
+        pooled = Renderers(renderer, pool=pool)
+        got = await asyncio.gather(
+            *(_conversation(pooled, reply, seed) for seed in range(CONVERSATIONS))
+        )
+    finally:
+        pool.close()
+    assert got == expected
+    # Each turn's prompt extends the last sample's tokens, so the bridge ran every time.
+    for _, samples in got:
+        for (prompt, completion), (following, _) in itertools.pairwise(samples):
+            assert following[: len(prompt) + len(completion)] == prompt + completion
+
+
+async def test_deepseek_renders_bridges_and_parses_write_nothing_to_the_shared_tokenizer(
+    deepseek_v41,
+):
+    from loops_cookbook.llm.factory import create_renderer
+
+    _, tokenizer, _ = deepseek_v41
+    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+    reply = tokenizer.encode(DEEPSEEK_REPLY, add_special_tokens=False)
     backend = tokenizer._tokenizer
     writes = record_writes(tokenizer)
     pool = RenderPool(4)

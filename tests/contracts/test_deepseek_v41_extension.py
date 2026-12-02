@@ -2,6 +2,7 @@
 
 import io
 import itertools
+import random
 from copy import deepcopy
 
 import pytest
@@ -410,3 +411,34 @@ def test_what_agents_do_not_send_is_refused(deepseek_v41, history):
     renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
     with pytest.raises(RenderingError):
         renderer.render(history)
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_random_calls_parse_back_to_themselves(deepseek_v41, seed):
+    """Arguments of every schema shape, written by the template, read back with their types.
+
+    The template flags each value as a string or not, so a string reads back as a string
+    whatever the schema says. Only a value holding the call's own markup is left out.
+    """
+    from .test_tool_argument_round_trip import TOOLS as SHAPES
+    from .test_tool_argument_round_trip import random_arguments, same
+
+    _, tokenizer, _ = deepseek_v41
+    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+    arguments = random_arguments(random.Random(seed), ("｜DSML｜",))
+    history = [{"role": "user", "content": "Go."}]
+    assistant = {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "Act.",
+        "tool_calls": [call("a", "act", arguments)],
+    }
+    prompt = template_ids(tokenizer, history, SHAPES)
+    full = template_ids(tokenizer, [*history, assistant], SHAPES, add_generation_prompt=False)
+    assert full[: len(prompt)] == prompt
+    parsed = renderer.parse(prompt, full[len(prompt) :], SHAPES)
+    [read] = parsed.tool_calls
+    assert read.status.value == "ok"
+    assert same(read.arguments, arguments), (read.arguments, arguments)
+    rendered = renderer.render_conversation([*history, parsed.native_message], SHAPES)
+    assert list(rendered.ids) == full

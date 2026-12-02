@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import renderers
+from renderers.base import TRUSTED_REVISIONS
 from renderers.glm5 import GLM53Renderer
 
 from loops_cookbook.evidence import JsonValue
@@ -28,6 +29,7 @@ _ULTRA = f"{_EXTENSIONS}.nemotron:ultra"
 _SUPER = f"{_EXTENSIONS}.nemotron:nano_super"
 _SUPER_VL = f"{_EXTENSIONS}.nemotron:super_vl"
 _MUSE_SPARK = f"{_EXTENSIONS}.muse_spark:renderer"
+_KIMI_K3 = f"{_EXTENSIONS}.kimi_k3:renderer"
 _QWEN36 = f"{_EXTENSIONS}.qwen36:qwen36"
 _QWEN38 = f"{_EXTENSIONS}.qwen36:qwen38"
 _DEEPSEEK_V41 = f"{_EXTENSIONS}.deepseek_v41:v41"
@@ -49,6 +51,7 @@ COOKBOOK_RENDERERS: dict[str, str] = {
     "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": _SUPER_VL,
     "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4": _SUPER_VL,
     "meta-models/Muse-Spark-Open-816B-A42B-NVFP4": _MUSE_SPARK,
+    "moonshotai/Kimi-K3.1-Pro": _KIMI_K3,
     "Qwen/Qwen3.6-27B": _QWEN36,
     "Qwen/Qwen3.6-35B-A3B": _QWEN36,
     "Qwen/Qwen3.8-27B": _QWEN38,
@@ -88,6 +91,14 @@ def default_renderer(tokenizer, chat_template_kwargs: Mapping[str, JsonValue]) -
     )
 
 
+# Repos whose tokenizer is Python in the repo itself, each with the commit whose code was
+# reviewed. Only that commit's code runs. Prime pins the Kimi K2 family the same way.
+TRUSTED_TOKENIZER_REVISIONS: dict[str, str] = {
+    **TRUSTED_REVISIONS,
+    "moonshotai/Kimi-K3.1-Pro": "d9e99b0792a5e93b78ea9bea62a68167e36ddd9e",
+}
+
+
 def load_tokenizer(source: str) -> object:
     """Load the Hugging Face tokenizer at ``source``, a repo ID or a local directory.
 
@@ -95,6 +106,9 @@ def load_tokenizer(source: str) -> object:
     repo ID is refused when a directory of that name is in the current directory.
     Hugging Face would load the directory, so which one loads would depend on where the
     command runs. Name a directory with a path, as ``is_local_path`` defines one.
+
+    A repo in ``TRUSTED_TOKENIZER_REVISIONS`` loads at its pinned commit, with that
+    commit's own tokenizer code. Any other source runs no code from the repo.
     """
     if not is_local_path(source) and Path(source).is_dir():
         raise ValueError(
@@ -105,6 +119,9 @@ def load_tokenizer(source: str) -> object:
     # caller needs it.
     from transformers import AutoTokenizer
 
+    revision = TRUSTED_TOKENIZER_REVISIONS.get(source)
+    if revision is not None:
+        return AutoTokenizer.from_pretrained(source, revision=revision, trust_remote_code=True)
     return AutoTokenizer.from_pretrained(source)
 
 
