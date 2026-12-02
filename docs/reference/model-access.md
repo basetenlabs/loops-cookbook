@@ -22,7 +22,10 @@ full history on each `generate()` call.
 
 `generate()` accepts these sampling options as keywords: `temperature`, `max_tokens`,
 `top_p`, `top_k`, `seed`, `stop` and `structured_outputs`. It rejects any other keyword.
-An option you leave out keeps the run's default. `max_tokens=None` lets the generation
+An option you leave out keeps the run's default. The run's defaults are
+`[sampling].temperature`, `[sampling].top_k`, `[sampling].top_p` and
+`[sampling].max_generation_tokens`. An OpenAI-compatible request can't name `top_k`,
+so it always uses `[sampling].top_k`. `max_tokens=None` lets the generation
 use all the room left in the trajectory budget. The trajectory budget is the most
 tokens that a prompt and its generation may use together. It is
 `[sampling].max_trajectory_tokens`, or `[model].max_seq_len` when that isn't set.
@@ -30,6 +33,12 @@ tokens that a prompt and its generation may use together. It is
 You can pass a `SamplingParams` object instead of keyword options. The client takes the
 object as given, so it replaces the run's defaults, although the trajectory budget
 still applies. You can't mix a `SamplingParams` object with keyword options.
+
+The sampler reports logprobs after its temperature and its `top_k` and `top_p`
+cut-offs. The cookbook records the values each generation used and sends them to the
+trainer, so a built-in loss scores the same distribution. Keep a custom loss at temperature
+1 with no cut-off.
+[Temperature and cut-offs](training.md#temperature-and-cut-offs) explains why.
 
 Each `generate(messages=..., tools=..., ...)` call does four things:
 
@@ -67,7 +76,9 @@ Each `generate(messages=..., tools=..., ...)` call does four things:
    still name their rollout ID.
 3. **Record.** The client stores a `Sample`. A `Sample` holds the prompt IDs, the
    completion IDs, the logprobs, the policy version, the stop reason, the `max_tokens`
-   it was sampled with, and the conversation and producer it came from. When the budget
+   it was sampled with, and the conversation and producer it came from. It also holds
+   the `temperature`, `top_k` and `top_p` that the sampler used, after the run's
+   defaults were applied. When the budget
    lowered `max_tokens`, `clamped_from` holds the value that was asked for. A `Sample`
    is immutable, and it is the only thing that training ever reads.
 
@@ -165,7 +176,9 @@ and one model, `model_name`, which defaults to `[model].base_model`. It serves
 ### Requests and conversations
 
 The gateway renders, samples, records and parses each request exactly as a direct call
-does, with the same run renderer.
+does, with the same run renderer. A request's `temperature` and `top_p` reach the
+sampler, and the run records them with the generation, as it does for a direct call.
+Chat Completions has no `top_k`.
 
 Send the `X-Loops-Conversation-Id` header to keep one conversation's bridge across
 requests. The gateway recognises the assistant message it returned when the agent

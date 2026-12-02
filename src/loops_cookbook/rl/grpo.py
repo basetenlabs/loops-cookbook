@@ -2,11 +2,17 @@
 
 The advantage is ``reward - mean(group rewards)``. It isn't divided by the group's
 standard deviation.
+
+A row also carries the sampling settings of its trainable generations, when any of them
+sampled with a temperature other than 1 or with a cut-off. The sampler reports each
+logprob after its temperature and cut-offs, renormalized over the tokens that survive.
+The trainer scores at temperature 1 over the full vocabulary unless each datum names
+the same settings. Without them, every importance ratio is biased.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from math import isfinite
 from statistics import fmean
@@ -19,6 +25,44 @@ from loops_cookbook.rl.slices import Sliced, whole
 
 IGNORE_INDEX = -100
 """The target at an image position, which has no token to predict."""
+
+
+@dataclass(frozen=True, slots=True)
+class SamplingInputs:
+    """The settings a generation was sampled with, in the form the trainer rescores it.
+
+    They match the sampler's ``SamplingParams``, except that no top-k cut-off is 0 here,
+    not -1. The default is neutral, meaning temperature 1 and no cut-off.
+    """
+
+    temperature: float = 1.0
+    top_k: int = 0
+    top_p: float = 1.0
+
+    @classmethod
+    def of(cls, sample: Sample) -> SamplingInputs:
+        """Return the settings ``sample`` was sampled with."""
+        # The sampler keeps every token when top_k is 0 or below.
+        return cls(sample.temperature, max(sample.top_k, 0), sample.top_p)
+
+    def loss_inputs(self) -> dict[str, float]:
+        """Return each setting under the name of the trainer's loss input for it."""
+        return {
+            # A greedy generation has no distribution to match. At its temperature of 0,
+            # the trainer would divide its logits by almost 0. At 1, the ratio stays bounded.
+            "temperatures": float(self.temperature) if self.temperature > 0 else 1.0,
+            "top_k": float(self.top_k),
+            "top_p": float(self.top_p),
+        }
+
+
+NEUTRAL_LOSS_INPUTS: Mapping[str, float] = SamplingInputs().loss_inputs()
+"""Each sampling loss input a built-in loss takes, and its neutral value.
+
+A row holds the neutral value at every position that isn't an action. Loops refuses a
+request in which some datums carry an input and others don't, so a batch carries each
+input on every row or on none, as ``normalize_sampling_inputs`` makes it.
+"""
 
 
 # Rows are weak-referenceable so that a run can check a step's rows are freed once sent.
@@ -124,6 +168,9 @@ def _row(chain: Sequence[Sample], advantage: float) -> TrainingRow:
     targets = sequence[1:]
     weights = [0.0] * length
     logprobs = [0.0] * length
+    # A sampling input is built only once a generation needs it, so a chain sampled at
+    # temperature 1 with no cut-off costs nothing extra.
+    sampling: dict[str, list[float]] = {}
     actions = []
     policies = []
     # Write each generation's positions a slice at a time, not a token at a time. A
@@ -139,6 +186,12 @@ def _row(chain: Sequence[Sample], advantage: float) -> TrainingRow:
         targets[start:stop] = sample.completion_ids
         weights[start:stop] = [advantage] * (stop - start)
         logprobs[start:stop] = sample.logprobs
+        for name, value in SamplingInputs.of(sample).loss_inputs().items():
+            if value != NEUTRAL_LOSS_INPUTS[name]:
+                column = sampling.get(name)
+                if column is None:
+                    column = sampling[name] = [NEUTRAL_LOSS_INPUTS[name]] * length
+                column[start:stop] = [value] * (stop - start)
         actions.append((start, stop))
         policies.append(sample.policy_version)
     datum = Datum(
@@ -147,6 +200,10 @@ def _row(chain: Sequence[Sample], advantage: float) -> TrainingRow:
             "target_tokens": TensorData(data=targets, dtype="int64", shape=[length]),
             "advantages": TensorData(data=weights, dtype="float32", shape=[length]),
             "logprobs": TensorData(data=logprobs, dtype="float32", shape=[length]),
+            **{
+                name: TensorData(data=values, dtype="float32", shape=[length])
+                for name, values in sampling.items()
+            },
         },
     )
     spans = chain_provenance(chain)
@@ -211,3 +268,48 @@ def normalize_batch_provenance(
     if enabled and all(row.routed for row in rows):
         return rows
     return [without_provenance(row) for row in rows]
+
+
+def normalize_sampling_inputs(
+    rows: list[TrainingRow], *, enabled: bool = True
+) -> list[TrainingRow]:
+    """Give every row of a batch the same sampling inputs, or strip them all.
+
+    Loops refuses a request in which some datums carry a sampling input and others
+    don't. So when any row carries one, each row that lacks it gets it, neutral at
+    every position. The SDK may split the batch into several requests, and every one of
+    them then holds the rule too. With ``enabled`` false, every row loses its sampling
+    inputs.
+    """
+    return whole(normalize_sampling_inputs_in_slices(rows, enabled=enabled))
+
+
+def normalize_sampling_inputs_in_slices(
+    rows: list[TrainingRow], *, enabled: bool = True
+) -> Sliced[list[TrainingRow]]:
+    """Run ``normalize_sampling_inputs``, pausing after each row it changes."""
+    names = [
+        name
+        for name in NEUTRAL_LOSS_INPUTS
+        if any(name in row.datum.loss_fn_inputs for row in rows)
+    ]
+    if not names:
+        return rows
+    result = []
+    for row in rows:
+        inputs = row.datum.loss_fn_inputs
+        if enabled and all(name in inputs for name in names):
+            result.append(row)
+            continue
+        length = len(inputs["target_tokens"].data)
+        update = {name: value for name, value in inputs.items() if name not in NEUTRAL_LOSS_INPUTS}
+        if enabled:
+            for name in names:
+                if name not in inputs:
+                    neutral = [NEUTRAL_LOSS_INPUTS[name]] * length
+                    update[name] = TensorData(data=neutral, dtype="float32", shape=[length])
+                else:
+                    update[name] = inputs[name]
+        result.append(row.with_datum(row.datum.model_copy(update={"loss_fn_inputs": update})))
+        yield
+    return result

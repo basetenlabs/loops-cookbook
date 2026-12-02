@@ -59,6 +59,10 @@ training row is a Loops datum together with the positions it trains:
 - `advantages` holds the rollout's advantage at the actions and 0 everywhere else.
 - `logprobs` holds the behavior logprobs, which are the logprobs the sampler reported.
   The loss uses them for the importance ratio.
+- `temperatures`, `top_k` and `top_p` hold the temperature and the cut-offs that each
+  action was sampled with. A row carries them only when a generation in the batch used
+  something other than temperature 1 with no cut-off.
+  [Temperature and cut-offs](#temperature-and-cut-offs) explains why.
 
 When `[model] max_seq_len` is set, it bounds the length of each datum. A longer chain
 fails the run with a message that names its length, because truncating the chain
@@ -186,8 +190,9 @@ Two more sets of metrics say how fresh a batch is, and why:
 With a built-in loss, the trainer returns more metrics than `train/mismatch_kl`, and the
 run reports each one as `train/<name>`. Examples are `train/mismatch_abs_logprob_diff`
 and `train/mismatch_ess`, which is the normalized effective sample size of the
-importance weights. The report of every `forward_backward` call in `steps.jsonl` keeps
-all of them.
+importance weights. [Temperature and cut-offs](#temperature-and-cut-offs) explains
+`train/mismatch_cutoff_forced_rate`. The report of every `forward_backward` call in
+`steps.jsonl` keeps all of them.
 
 The `mismatch/*` metrics measure the same disagreement between the trainer and the
 sampler on the tokens that train. The run computes them from the logprobs that the
@@ -551,6 +556,63 @@ you intend. The runner calls `fn` once per `forward_backward`, over the whole ba
 submits. For a custom loss, `train/loss` is the value `fn` returns, and
 `train/mismatch_kl` is not reported. [ECHO](../../examples/terminal_bench/echo_loss.py)
 is a worked example, which adds a next-token loss on the tool results.
+
+### Temperature and cut-offs
+
+Set the run's temperature and cut-offs in `[sampling]`:
+
+```toml
+[sampling]
+temperature = 0.8
+top_k = 20
+```
+
+Every generation whose request doesn't name its own uses these values. The cut-offs
+are unset by default, so the sampler keeps every token. A request may sample with a
+temperature other than 1, or with a cut-off. A top-k
+cut-off keeps only the k most likely tokens. A top-p cut-off keeps the most likely
+tokens until their probability adds up to p. The Loops sampler reports each token's
+logprob after the temperature and the cut-offs, renormalized over the tokens that
+survive. The trainer scores at temperature 1 over the full vocabulary unless it is told
+otherwise. Without the settings, its logprobs and the sampler's describe different
+distributions, and every importance ratio is biased. A cut-off alone makes each ratio
+read low, by the probability mass that the cut-off dropped.
+
+So the cookbook records the temperature, `top_k` and `top_p` of every generation, and
+it sends them to the trainer as per-token loss inputs named `temperatures`, `top_k`
+and `top_p`. You don't set anything. An action takes the settings of the generation
+that sampled it. Every other position takes the neutral value, which is temperature 1,
+`top_k` 0 and `top_p` 1. Loops refuses a request in which some datums carry an input
+and others don't. So when any row in a batch needs an input, the cookbook adds it to
+every row of the batch, neutral where nothing set it. The SDK may split a large batch
+into several requests, and each of them keeps that rule. When every generation in a
+batch sampled at temperature 1 with no cut-off, the rows carry none of these inputs.
+
+A greedy generation, sampled at temperature 0, has no distribution for the trainer to
+match. The cookbook scores it at temperature 1.
+
+Every built-in loss accepts these inputs. A custom loss runs through
+`forward_backward_custom`, which scores at temperature 1 over the full vocabulary, so
+the cookbook sends it none. Its ratios are therefore biased whenever a training
+generation used a temperature other than 1 or a cut-off. The run logs one warning the
+first time that happens. To train with a custom loss, sample at temperature 1 with no
+cut-off.
+
+Structured output is different. The sampler applies the `structured_outputs`
+constraint before it reports logprobs, so its logprobs cover only the tokens the
+constraint allowed. The trainer can't apply that constraint, so the ratios read low at
+constrained tokens. Avoid structured output on the generations you train on.
+
+Prefer `top_k` to `top_p` on the generations you train on. The Loops sampler runs
+vLLM, and vLLM's top-p can keep less than `top_p` of the probability. The trainer's
+top-p then keeps tokens that the sampler couldn't draw, so the ratios read low. The
+[Loops cut-off guide](https://docs.baseten.co/loops/min-p-sampling#match-the-cut-off-in-rl-losses-4)
+explains this.
+
+The trainer reports `train/mismatch_cutoff_forced_rate` with a built-in loss. It is the
+share of sampled tokens that the trainer's own cut-off would have dropped. The trainer
+keeps those tokens anyway, and the rate should stay well under 1%. A higher rate means
+the sampler and the trainer disagree about which tokens the cut-off keeps.
 
 ### Loss aggregation
 

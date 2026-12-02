@@ -18,7 +18,7 @@ from loops_cookbook.rl.aggregation import (
     trainer_averages,
 )
 from loops_cookbook.rl.config import Config
-from loops_cookbook.rl.grpo import TrainingRow
+from loops_cookbook.rl.grpo import NEUTRAL_LOSS_INPUTS, TrainingRow
 from loops_cookbook.rl.loss import forward_backward_custom, load_custom_loss
 from loops_cookbook.rl.mismatch import MismatchTotals, UnfitScores, action_scores
 from loops_cookbook.rl.slices import in_slices
@@ -294,10 +294,11 @@ class Trainer(LoopsTrainer):
     async def accumulate(self, rows: list[TrainingRow]) -> None:
         """Accumulate a complete batch without stepping the optimizer.
 
-        The caller normalizes replay eligibility with ``normalize_batch_provenance``
-        before it records or submits the batch, so what it records is what trains. A
-        batch that is not normalized is refused. Several calls may share an optimizer
-        step only when they use one consistent replay mode. Loops accumulates their
+        The caller normalizes replay eligibility with ``normalize_batch_provenance``,
+        and the sampling inputs with ``normalize_sampling_inputs``, before it records or
+        submits the batch, so what it records is what trains. A batch that is not
+        normalized is refused. Several calls may share an optimizer step only when they
+        use one consistent replay mode. Loops accumulates their
         gradients until that step, reduced as ``loss_aggregation`` asks.
         """
         if self.client is None:
@@ -308,6 +309,15 @@ class Trainer(LoopsTrainer):
             raise RuntimeError(f"{self._invalid_gradients} invalidated this trainer's gradients")
         datums = [row.datum for row in rows]
         self._check_lengths(datums)
+        carried = {
+            frozenset(name for name in NEUTRAL_LOSS_INPUTS if name in datum.loss_fn_inputs)
+            for datum in datums
+        }
+        if len(carried) > 1:
+            raise ValueError(
+                "the batch's sampling inputs are not normalized. Pass it through "
+                "normalize_sampling_inputs first."
+            )
         routed = all(row.routed for row in rows)
         if any(row.routed for row in rows) and not (routed and self.config.training.router_replay):
             raise ValueError(

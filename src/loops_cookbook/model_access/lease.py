@@ -523,6 +523,12 @@ class AttemptLease:
                 # is not evidence.
                 max_tokens=sampling_params.max_tokens,
                 clamped_from=clamped_from,
+                # The sampler's logprobs are after these, so training needs them to
+                # score the same distribution. Unset values are the SDK's defaults,
+                # which are also the sampler's.
+                temperature=sampling_params.temperature,
+                top_k=sampling_params.top_k,
+                top_p=sampling_params.top_p,
             )
         except TrajectoryError as error:
             raise SamplingFailure(f"sampler returned unusable evidence: {error}") from error

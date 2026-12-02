@@ -65,7 +65,7 @@ MATRIX: Mapping[str, Mapping[str, Capability]] = {
         "model": supported("must be the advertised model"),
         "messages": supported("rendered through the run renderer"),
         "temperature": supported("overrides [sampling].temperature"),
-        "top_p": supported("passed to the sampler"),
+        "top_p": supported("overrides [sampling].top_p"),
         "seed": supported("passed to the sampler"),
         "max_tokens": supported("overrides [sampling].max_generation_tokens"),
         "max_completion_tokens": supported("alias of max_tokens; the two are exclusive"),

@@ -216,7 +216,7 @@ async def test_datums_and_records_are_what_the_sent_model_inputs_made(conversati
     for sample in kept:
         sent = recorded.sent[sample.sample_id]
         record = sample_record(sample, tokens=True)
-        # The on-disk row is unchanged: the same keys, and chunks only for images.
+        # The on-disk row has the sample's fields, and chunks only for images.
         keys = [
             "sample_id",
             "producer",
@@ -230,6 +230,9 @@ async def test_datums_and_records_are_what_the_sent_model_inputs_made(conversati
             "sequence_id",
             "max_tokens",
             "clamped_from",
+            "temperature",
+            "top_k",
+            "top_p",
         ]
         if any(chunk.type != "encoded_text" for chunk in sent.chunks):
             keys.append("prompt_input")

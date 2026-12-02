@@ -164,6 +164,9 @@ FIELDS = {
         "sequence_id",
         "max_tokens",
         "clamped_from",
+        "temperature",
+        "top_k",
+        "top_p",
     ),
     "Rollout": (
         "identity",

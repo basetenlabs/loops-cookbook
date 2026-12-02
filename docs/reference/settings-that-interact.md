@@ -5,7 +5,7 @@ covers the settings whose correct value depends on something else. It also cover
 tracing, and the two Harbor job settings that a Blaxel run checks: `ttl`, which a
 Blaxel run refuses to start without, and `region`, which it refuses to accept.
 
-Five pairs of settings interact. The cookbook handles every other setting that could
+Six pairs of settings interact. The cookbook handles every other setting that could
 couple in one of four ways:
 
 - It derives the setting, as it derives Harbor's trial cap.
@@ -104,6 +104,21 @@ pinned near `max_steps_off_policy` while `groups/ready` stays above `groups_per_
 With the cap lowered instead, `discard/rollouts/stale_before_grading` and
 `stale_before_training` climb, and the longest rollouts are among them. See
 [scheduling](scheduling.md#admitting-fewer-steps-ahead-than-the-cap).
+
+## The sampling temperature against a custom loss
+
+`[sampling].temperature` sets the temperature of every generation whose request names
+none, and a request may also set `top_k` or `top_p`. The sampler reports logprobs after
+these settings. A built-in loss gets them from the cookbook, so it scores the same
+distribution. A custom loss doesn't. Its path scores at temperature 1 over the full
+vocabulary, so its ratios are biased whenever a training generation used a temperature
+other than 1 or a cut-off. With `loss_fn = "custom"`, keep the temperature at 1 and
+leave out the cut-offs. See
+[temperature and cut-offs](training.md#temperature-and-cut-offs).
+
+*What it looks like:* the run logs one warning that names the settings of the first
+such generation, and `mismatch/abs_logprob_diff` reads higher than in a run at
+temperature 1.
 
 ## The two abort counters
 

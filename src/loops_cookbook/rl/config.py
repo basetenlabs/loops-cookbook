@@ -134,7 +134,26 @@ class SamplingSettings(_Section):
         default=1.0,
         ge=0,
         description="The sampling temperature for a generation whose request names none. "
-        "A request may set its own.",
+        "A request may set its own. The cookbook sends each generation's temperature to "
+        "the trainer, so a built-in loss scores the distribution the sampler drew from.",
+    )
+    top_k: int | None = Field(
+        default=None,
+        ge=1,
+        description="The top-k cut-off for a generation whose request names none. The "
+        "sampler then draws only from the top_k most likely tokens. A request may set its "
+        "own. When unset, the sampler keeps every token.",
+    )
+    top_p: float | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description="The top-p cut-off for a generation whose request names none. The "
+        "sampler then draws only from the most likely tokens that together hold top_p of "
+        "the probability. A request may set its own. When unset, the sampler keeps every "
+        "token. The cookbook sends each generation's cut-offs to the trainer, as it does "
+        "the temperature. Prefer top_k for training, because vLLM's top-p, which the "
+        "sampler runs, can keep less probability than the trainer's.",
     )
     max_generation_tokens: int = Field(
         ge=1,
