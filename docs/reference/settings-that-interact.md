@@ -137,6 +137,23 @@ clock fires only when `sample()` outlived every deadline of its own, so a run of
 expiries has a systemic cause. An agent that runs out of its own deadline returns, and
 it is graded.
 
+## Serverless spot capacity against the rollout clock
+
+On a serverless run with `[compute] spot_job = true`, a model call can take longer than
+usual. The extra time still counts against the attempt's clocks. Those are the agent's
+own deadline, such as an `Episode`'s `agent_timeout_seconds`, and the rollout clock,
+`rollout_timeout_seconds`. The cookbook can't see why a call is slow, because the wait
+happens inside the Loops software development kit (SDK). So it looks like a slow
+sampler.
+
+Give both clocks room for the wait you expect. An agent that runs out of its deadline
+before the model replies leaves its rollout `unversioned`. A rollout that outlives the
+rollout clock is discarded. Both count toward `max_consecutive_rollout_failures`, so a
+long busy spell can stop the run.
+
+*What it looks like:* `agent_timeout/rollout_clock` and `unversioned` climb on a spot run,
+while the same config on standard capacity runs clean.
+
 ## Tracing
 
 The run always writes its run record. The record is `config.json`,

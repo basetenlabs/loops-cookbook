@@ -170,7 +170,7 @@ These settings say where the run executes. Nothing here changes what is learned.
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
 | `scope` | `serverless` \| `dedicated` | *required* | Where the run's trainer, samplers and evals run. serverless uses Loops' shared capacity and bills for tokens. If that capacity cannot serve the model or the configuration, creating the run fails. dedicated gives the run deployments of its own, which bill for GPU time until the run is deactivated. |
-| `spot_job` | boolean | `False` | Run on reclaimable Loops spot capacity. A run whose capacity is reclaimed stops. Dedicated only. |
+| `spot_job` | boolean | `False` | Run on Loops spot capacity. Your organization needs spot capacity enabled. docs/reference/failures.md says what spot capacity can do to a run. |
 | `reuse_from_run_id` | string | `None` | Reuse a prior run's warm pods, with fresh LoRA adapters. It does not restore a checkpoint. Dedicated only. |
 | `keep_run` | boolean | `True` | Leave the Loops run up when the process exits. A dedicated run bills until you deactivate it with loops deactivate, and a later dedicated run can start warm on it through reuse_from_run_id. A serverless run holds a workspace slot. false deactivates the run on exit, and its checkpoints stay. |
 | `trainer_replicas` | integer, ≥ 1 | `1` | The number of parallel copies of the trainer. More copies raise update throughput and use proportionally more GPUs. Any value above 1 always provisions fresh capacity. Dedicated only. |
@@ -399,7 +399,7 @@ An SFT config, `recipe = "sft"`, has its own TOML. Its `[model]`, `[compute]` an
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
 | `scope` | `serverless` \| `dedicated` | *required* | Where the run's trainer, samplers and evals run. serverless uses Loops' shared capacity and bills for tokens. If that capacity cannot serve the model or the configuration, creating the run fails. dedicated gives the run deployments of its own, which bill for GPU time until the run is deactivated. |
-| `spot_job` | boolean | `False` | Run on reclaimable Loops spot capacity. A run whose capacity is reclaimed stops. Dedicated only. |
+| `spot_job` | boolean | `False` | Run on Loops spot capacity. Your organization needs spot capacity enabled. docs/reference/failures.md says what spot capacity can do to a run. |
 | `reuse_from_run_id` | string | `None` | Reuse a prior run's warm pods, with fresh LoRA adapters. It does not restore a checkpoint. Dedicated only. |
 | `keep_run` | boolean | `True` | Leave the Loops run up when the process exits. A dedicated run bills until you deactivate it with loops deactivate, and a later dedicated run can start warm on it through reuse_from_run_id. A serverless run holds a workspace slot. false deactivates the run on exit, and its checkpoints stay. |
 | `trainer_replicas` | integer, ≥ 1 | `1` | The number of parallel copies of the trainer. More copies raise update throughput and use proportionally more GPUs. Any value above 1 always provisions fresh capacity. Dedicated only. |
