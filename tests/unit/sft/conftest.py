@@ -108,6 +108,7 @@ class FakeTrainer:
     ended: str | None = None
     """What ``run_ended`` reports: why the Loops run ended, or ``None`` while it is live."""
     client: object = None
+    base_checkpoint: str | None = None
     updates: list = field(default_factory=list)
     evaluations: list = field(default_factory=list)
     kept: list = field(default_factory=list)

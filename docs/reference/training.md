@@ -284,7 +284,7 @@ the load.
 | What it loads | It loads the weights, the optimizer state and the run's position. | It loads the weights with fresh Adam moments. `init_from_optimizer` adds the optimizer state. |
 | Steps | The steps continue from the manifest's next step. | The steps start at 0. |
 | Run directory | The run keeps the same run directory. | The run gets a new run directory. |
-| Config changes | A changed `base_model` or `lora_rank` is refused. Other changes are logged as a warning. | You can change the data, the loss, the learning rate or the recipe. |
+| Config changes | A changed `base_model`, `lora_rank` or `base_checkpoint` is refused. Other changes are logged as a warning. | You can change the data, the loss, the learning rate or the recipe. |
 
 You can set each one as a TOML value in `[training]` or as a flag on `loops run`.
 `--resume` is the short form of `resume_from` for the latest run of the same config:
@@ -314,7 +314,9 @@ each other's runs.
 The log names each trainer state as the run keeps it, in the form
 `remote trainer state: bt://loops:<run>/weights/step-N`. A manifest holds the same
 path as `trainer_state_path`. An `init_from` source must have the run's `base_model`
-and `lora_rank`. It can come from the other recipe, so an RL run can start from the
+and `lora_rank`, and it must have been trained on the run's `base_checkpoint`, if any.
+Loops doesn't record that last fact with the weights, so nothing checks it. It can come
+from the other recipe, so an RL run can start from the
 weights of a supervised fine-tuning (SFT) run.
 
 ### `resume_from`
@@ -329,7 +331,8 @@ made every update, and it starts no trainer. To train more, raise `max_steps`.
 
 The resumed run writes into the manifest's run directory, or into the run directory
 you gave. It refuses a changed `base_model` or `lora_rank`, because the saved weights
-can't load into a different base model or rank. Any other change to the settings that
+can't load into a different base model or rank. It also refuses a different
+`base_checkpoint`, as [the next section](#start-from-a-merged-base-checkpoint) explains. Any other change to the settings that
 shape training, such as the batch shape, the producers, the renderer, the sampling
 settings or the rollout runtime's configuration and files, is allowed. The run logs a
 warning that names each changed setting, because the two halves of the run are no
@@ -372,6 +375,84 @@ a resume, it doesn't keep the step count, the task cursor or the run directory, 
 runs none of the resume checks. Use `resume_from` to continue a run, and `init_from`
 to start a new one.
 
+## Start from a merged base checkpoint
+
+`[model] base_checkpoint` trains the LoRA adapter on a merged checkpoint of
+`base_model`, in place of `base_model`'s own weights. Use it to train on top of a model
+that you already fine-tuned. For example, you can run SFT, merge its adapter into
+`base_model`, upload the merged weights, and then run RL on them. Both recipes take the
+setting.
+
+```toml
+[model]
+base_model = "Qwen/Qwen3-8B"
+lora_rank = 32
+base_checkpoint = "hf://acme/qwen3-8b-sft-merged@main"
+# The Baseten team secret that holds a Hugging Face token for the repo.
+base_checkpoint_secret = "hf_read_qwen3_sft"
+
+[compute]
+scope = "dedicated"
+```
+
+A base checkpoint needs a dedicated run, so set `[compute] scope = "dedicated"`.
+Serverless runs share workers that all serve the base model's own weights, so a
+serverless run can't bring a base of its own, and `loops check` refuses it. Your
+organization must also have custom base checkpoints enabled on Loops. `base_model`
+still chooses the hardware and the training setup, so the checkpoint must have the same
+architecture and precision as `base_model`. Loops reads checkpoints from three sources:
+
+| Source | `base_checkpoint` | `base_checkpoint_secret` |
+| --- | --- | --- |
+| Hugging Face | `hf://<org>/<repo>`, optionally with `@<revision>` | Name a team secret that holds a Hugging Face token. When it is unset, Loops uses the team secret `hf_access_token`, if it exists. |
+| Object store | An `s3://`, `gs://`, `r2://`, `cw://` or `azure://` path | Name a team secret that holds the store's credentials. |
+| [Baseten Training](https://docs.baseten.co/development/model/bdn#baseten-training) | `bt://<project>@<job_id>/<checkpoint>`, which is a full checkpoint from a training job in your team | Leave it unset. `loops check` refuses a secret here. |
+
+You store the secret in Baseten, and the config holds only its name. A
+`bt://loops:<run>/...` path is different. It names a checkpoint that a Loops run saved,
+which holds a LoRA adapter rather than complete weights, so `loops check` refuses it. To
+start from such an adapter, set `init_from`, or merge the adapter into `base_model`
+first. `loops check` also refuses `base_checkpoint` with `[compute] reuse_from_run_id`,
+because Loops can't start a reused trainer from a base checkpoint.
+
+The checkpoint must hold complete weights in safetensors format, with its
+`config.json` and its tokenizer files. Loops checks that it can read an `hf://`
+checkpoint, and that the checkpoint is complete, when it creates the run. It checks any
+other source only when the trainer loads the weights. Loops never compares the
+architecture with `base_model` up front, so a mismatch shows up as a trainer failure
+once the weights load.
+
+### Tokenizers
+
+The cookbook tokenizes with `[model] tokenizer`, or with `base_model`'s tokenizer when
+that is unset. The run's sampler loads the tokenizer and the chat template from the
+checkpoint. The two must agree, so keep `base_model`'s tokenizer and chat template in
+the checkpoint. If the checkpoint changes them, download its tokenizer files beside the
+config and point `[model] tokenizer` at that directory. Download them from the commit
+that the run pins, because the cookbook loads a repo's tokenizer from its newest commit.
+[renderers.md](renderers.md) shows how to download a tokenizer at one commit.
+
+### Resumes, evals and deployment
+
+Loops pins an `hf://` revision, such as `@main`, to a commit when it creates the run.
+The run records the checkpoint as Loops pinned it, in `run.json` and in every
+manifest. A resume trains on the checkpoint that its manifest recorded, so it uses the
+same commit even after `main` has moved. A `loops eval` that loads trainer state does
+the same. `[model] base_checkpoint` must still name that checkpoint, but an `hf://`
+setting may name another revision of the same repo. The run still trains on the
+recorded commit, and it logs a warning that names both. To train on a newer revision,
+start a new run. A resume refuses a setting that names another checkpoint, and it
+refuses a setting that adds or removes one. Loops reads
+any other source again for each resumed run and each sampler, so don't change the
+files while you still train or evaluate on them.
+
+An RL run on a base checkpoint has no base eval, and `loops eval --step base` refuses
+it. A standalone sampler serves `base_model`'s own weights, not the checkpoint, so it
+can't evaluate the checkpoint. Every other eval serves the run's own sampler weights,
+and Loops serves those on the checkpoint.
+
+You can't deploy the checkpoints of a run on a source other than `hf://` yet.
+
 ## Evals
 
 An eval scores the policy on held-out tasks while it trains. Each eval set runs
@@ -402,7 +483,7 @@ The run evaluates at three points:
 
 | Eval | When | Weights | Logged at `train/update` |
 |---|---|---|---|
-| Base | After the trainer starts, on a run with neither `resume_from` nor `init_from` | The base model. | `-1` |
+| Base | After the trainer starts, on a run with none of `resume_from`, `init_from` and `base_checkpoint` | The base model. | `-1` |
 | Step | After update N, when `(N + 1) % every_steps == 0` | The update's sampler weights. | N |
 | Final | After the last update, which needs a nonzero `max_steps` | The update's sampler weights. | N |
 
@@ -887,7 +968,7 @@ runs/<run_name>-<time>-<id>/
   checkpoints/step-N.json   resume manifests
   sampler_weights.jsonl     each update's kept sampler weights, for `loops eval`
   eval/<set>/               each eval's rows and transcripts (see Evals)
-  run.json                  the Loops run ID and URL
+  run.json                  the Loops run ID and URL, and any base checkpoint
   failure.json              for a run that failed: how it ended, with the traceback
   run.log, progress.jsonl   the run's log and its progress records
   state/resources/v1/       provider resource journal (see Provider resources)
@@ -995,6 +1076,7 @@ This table groups the settings by what they control:
 | Retries | `max_rollout_retries`. Grading retries belong to the rollout runtime, as its `grading_retries`. |
 | Staleness in async | `mode`, `max_steps_off_policy`, `admission_steps_ahead`, `max_policy_delta_in_trajectory` |
 | Which generations train | `[rollout.producers]`. Setting this table replaces the default, which declares only `main`. If your table leaves out `main`, a call that names no producer is refused, and the run stops. |
+| The weights the adapter trains on | `base_model`, `base_checkpoint`, `base_checkpoint_secret` |
 | Model formatting | `tokenizer`, `renderer`, `renderer_chat_template_kwargs`, `[model.reasoning_efforts]`. [renderers.md](renderers.md) explains the renderer settings. |
 | How agents reach the model | `[rollout_runtime] model_access`, and `bind`, `advertised_base_url` and `model_name` in `[rollout_runtime.openai]` |
 | Infra | `scope`, `spot_job`, `trainer_replicas`, `sampler_replicas`, `sampler_replica_affinity`, `reuse_from_run_id`, `keep_run`, `shutdown_drain_seconds` |

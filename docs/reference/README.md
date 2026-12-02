@@ -3,7 +3,7 @@
 These pages give the exact rules for how each part of the cookbook behaves. Start from
 the [docs](../README.md), and come here when you need the details.
 
-- [training.md](training.md) covers the training loop, how a rollout becomes training rows, groups and advantages, the training step, resuming and forking a run, evals, the loss, the outputs, and the settings grouped by what they control.
+- [training.md](training.md) covers the training loop, how a rollout becomes training rows, groups and advantages, the training step, resuming and forking a run, starting from a merged base checkpoint, evals, the loss, the outputs, and the settings grouped by what they control.
 - [model-access.md](model-access.md) explains how an agent's model call becomes training evidence, both directly and over HTTP.
 - [scheduling.md](scheduling.md) covers sampling and grading slots, pre-start places, and sync and async admission.
 - [resources.md](resources.md) covers provider resources, the journal and `loops cleanup`, and agent processes.

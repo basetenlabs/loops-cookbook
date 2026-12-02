@@ -7,6 +7,7 @@ spelled the same in both TOML files.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Literal, Protocol, Self
 
@@ -15,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic.fields import FieldInfo
 
 from loops_cookbook.evidence import JsonValue
+
+logger = logging.getLogger(__name__)
 
 
 def is_local_path(value: str) -> bool:
@@ -52,6 +55,76 @@ LEARNING_RATE_DESCRIPTION = (
 # Loops keeps a checkpoint for one hour to ten 365-day years, both inclusive, or indefinitely.
 MIN_CHECKPOINT_TTL_SECONDS = 60 * 60
 MAX_CHECKPOINT_TTL_SECONDS = 10 * 365 * 24 * 60 * 60
+
+
+BASE_CHECKPOINT_SOURCES = ("hf://", "s3://", "gs://", "r2://", "cw://", "azure://", "bt://")
+"""The prefixes of the base checkpoints that Loops reads, as the Loops SDK documents them."""
+
+LOOPS_CHECKPOINT_PREFIX = "bt://loops:"
+"""The prefix of a checkpoint that a Loops run saved. It holds a LoRA adapter, not a base."""
+
+
+def same_base_checkpoint(first: str | None, second: str | None) -> bool:
+    """Return whether two base checkpoint settings name the same checkpoint.
+
+    Loops pins an ``hf://`` checkpoint to a commit when it creates the run, as
+    ``hf://<org>/<repo>@<sha>``. A setting that names another revision of the same repo,
+    or no revision, still names that checkpoint.
+    """
+    if first is None or second is None:
+        return first == second
+    if first.startswith("hf://") and second.startswith("hf://"):
+        return first.partition("@")[0] == second.partition("@")[0]
+    return first == second
+
+
+def recorded_base_checkpoint(configured: str | None, recorded: str | None) -> str | None:
+    """Return the base checkpoint to continue a run on, which is the one the run recorded.
+
+    ``recorded`` is the checkpoint that the run's manifest names, as Loops pinned it.
+    The LoRA weights that the manifest saved were trained on it, so a run that continues
+    them must train on it too. An ``hf://`` setting such as ``@main`` may name a newer
+    commit by now, so the recorded commit is used instead. A ``configured`` checkpoint
+    that names another checkpoint is refused.
+    """
+    if not same_base_checkpoint(configured, recorded):
+        raise ValueError(
+            "the checkpoint's weights were trained on "
+            + (f"base checkpoint {recorded}" if recorded else "base_model's own weights")
+            + ", but [model] base_checkpoint is "
+            + (configured or "unset")
+            + ". Make the setting match the run, or start a new run"
+        )
+    if configured != recorded:
+        # The setting may name a newer revision on purpose, and the run won't train on it.
+        logger.warning(
+            "This run continues on base checkpoint %s, which it was trained on, not on "
+            "[model] base_checkpoint %s. To train on %s, start a new run",
+            recorded,
+            configured,
+            configured,
+        )
+    return recorded
+
+
+def refuse_base_checkpoint_conflicts(model: ModelSettings, compute: ComputeSettings) -> None:
+    """Refuse a base checkpoint on capacity that can't train on one.
+
+    The setting lives in ``[model]`` and the capacity in ``[compute]``, so each recipe's
+    config checks the pair, and ``check`` refuses it before anything is provisioned.
+    """
+    if model.base_checkpoint is None:
+        return
+    if compute.scope == "serverless":
+        # Serverless workers all serve base_model's own weights, so a run can't bring
+        # a base of its own.
+        raise ValueError("base_checkpoint needs a dedicated run")
+    if compute.reuse_from_run_id is not None:
+        raise ValueError(
+            "[model] base_checkpoint cannot be combined with [compute] reuse_from_run_id, "
+            "because Loops can't start a reused trainer from a base checkpoint. Remove one "
+            "of them"
+        )
 
 
 class Section(BaseModel):
@@ -100,6 +173,57 @@ class ModelSettings(Section):
         default_factory=dict[str, JsonValue],
         description="Model-specific renderer options. On the command line, pass them as JSON.",
     )
+    base_checkpoint: str | None = Field(
+        default=None,
+        min_length=1,
+        description="A merged checkpoint of base_model to train the LoRA adapter on, in "
+        "place of base_model's own weights. Give hf://<org>/<repo>, optionally with "
+        "@<revision>. Or give an s3://, gs://, r2://, cw:// or azure:// path, or "
+        "bt://<project>@<job_id>/<checkpoint> for a Baseten Training checkpoint. It "
+        'needs [compute] scope = "dedicated". Your organization must also have custom base '
+        "checkpoints enabled on Loops. base_model still chooses the hardware, and the "
+        "tokenizer still loads from tokenizer or base_model.",
+    )
+    base_checkpoint_secret: str | None = Field(
+        default=None,
+        min_length=1,
+        description="The name of the Baseten team secret that Loops reads base_checkpoint "
+        "with. The secret holds a Hugging Face token for hf://, or the store's credentials "
+        "for an object store. A bt:// checkpoint takes no secret. When this is unset, Loops "
+        "reads an hf:// checkpoint with the team secret hf_access_token, if it exists.",
+    )
+
+    @field_validator("base_checkpoint")
+    @classmethod
+    def _base_checkpoint_source(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        if value.startswith(LOOPS_CHECKPOINT_PREFIX):
+            raise ValueError(
+                f"{value} is a Loops checkpoint, which holds a LoRA adapter. base_checkpoint "
+                "takes complete weights, so merge the adapter into base_model first. To "
+                "start from the adapter itself, set [training] init_from"
+            )
+        if not value.startswith(BASE_CHECKPOINT_SOURCES):
+            raise ValueError(
+                f"{value} is not a base checkpoint that Loops reads. It must start with "
+                + ", ".join(BASE_CHECKPOINT_SOURCES)
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _secret_reads_a_checkpoint(self) -> Self:
+        secret, checkpoint = self.base_checkpoint_secret, self.base_checkpoint
+        if secret is not None and checkpoint is None:
+            raise ValueError(
+                "Loops reads base_checkpoint with base_checkpoint_secret, so set base_checkpoint"
+            )
+        if secret is not None and checkpoint is not None and checkpoint.startswith("bt://"):
+            raise ValueError(
+                "Loops reads a bt:// base_checkpoint without a secret, so remove "
+                "base_checkpoint_secret"
+            )
+        return self
 
     @field_validator("tokenizer")
     @classmethod

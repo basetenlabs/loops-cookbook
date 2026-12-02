@@ -1204,6 +1204,19 @@ async def test_the_loops_run_id_is_written_down_not_only_logged(rl_run):
     assert record["started_at"] > 0
 
 
+async def test_a_run_records_the_base_checkpoint_it_trains_on_for_a_resume(rl_run):
+    """Loops pinned the checkpoint to a commit, and a resume must train on that commit."""
+    pinned = "hf://acme/merged@5f3e2a1"
+    trainer = KeepingTrainer()
+    trainer.base_checkpoint = pinned
+    run, _, _ = rl_run(trainer, max_steps=1, **{"model.base_checkpoint": "hf://acme/merged@main"})
+    trainer.client = SimpleNamespace(run_id="run-1")
+    assert (await asyncio.wait_for(run.execute(), timeout=5)).ok
+    assert json.loads((run.out / "run.json").read_text())["base_checkpoint"] == pinned
+    manifest = json.loads((run.out / "checkpoints" / "step-0.json").read_text())
+    assert manifest["base_checkpoint"] == pinned
+
+
 async def test_the_snapshot_says_when_the_trainer_is_working(rl_run):
     """A gauge, not a notice, so W&B and the progress file record it too -- on a
     long collection phase "has it started training yet" is the question.

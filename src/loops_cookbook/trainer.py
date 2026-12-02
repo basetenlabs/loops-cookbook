@@ -26,6 +26,7 @@ from baseten.loops import (
     ServerlessPricing,
     ServiceClient,
     SupportedModel,
+    WeightsAuth,
 )
 from baseten.loops.http_errors import raise_for_status_with_details
 from baseten.loops.models import LoadWeightsResponse
@@ -351,8 +352,16 @@ class LoopsTrainer:
         resume_from: str | None,
         init_from: str | None = None,
         init_from_optimizer: bool = False,
+        base_checkpoint: str | None = None,
     ) -> None:
+        """Set up the trainer without provisioning it.
+
+        ``base_checkpoint`` is the base checkpoint that a resumed run recorded, which
+        ``recorded_base_checkpoint`` returns. It takes the place of ``[model]
+        base_checkpoint``, so that the run continues on the commit it trained on.
+        """
         self._model = model
+        self._base_checkpoint = base_checkpoint or model.base_checkpoint
         self._compute = compute
         self._output = output
         self._resume_from = resume_from
@@ -387,6 +396,17 @@ class LoopsTrainer:
     def serverless(self) -> bool:
         """Whether the run trains on Loops' shared serverless capacity, as ``[compute] scope`` sets."""
         return self.capacity is Capacity.SERVERLESS
+
+    @property
+    def base_checkpoint(self) -> str | None:
+        """The base checkpoint the run trains on, or ``None`` for base_model's own weights.
+
+        Once the trainer has started, this is the checkpoint as Loops recorded it. Loops
+        pins an ``hf://`` checkpoint to a commit, so a resume reads the same weights.
+        """
+        if self.client is not None and self._base_checkpoint is not None:
+            return self.client.base_checkpoint
+        return self._base_checkpoint
 
     def connect(self) -> ServiceClient:
         """Return the Loops client that starts this run's trainer and samplers, without starting any."""
@@ -455,6 +475,8 @@ class LoopsTrainer:
                 sampler_num_replicas=sampler_replicas,
                 name=self._output.run_name,
                 scope=self.capacity.value,
+                base_checkpoint=self._base_checkpoint,
+                base_checkpoint_auth=self._base_checkpoint_auth(),
             )
 
         provisioning = asyncio.create_task(provision(), name="loops-provisioning")
@@ -484,12 +506,24 @@ class LoopsTrainer:
         if reported is not self.capacity:
             await self._refuse(service, reported, run["deployment_id"])
         logger.info(
-            "Loops run %s ready (rank=%d, max_seq_len=%s)",
+            "Loops run %s ready (rank=%d, max_seq_len=%s%s)",
             self.client.run_id,
             self._model.lora_rank,
             self._model.max_seq_len or "model default",
+            f", base checkpoint {self.base_checkpoint}" if self.base_checkpoint else "",
         )
         return self.client
+
+    def _base_checkpoint_auth(self) -> WeightsAuth | None:
+        """Name the team secret that Loops reads the base checkpoint with, if the config names one.
+
+        Loops reads a base checkpoint only through a team secret, so the secret itself
+        stays in Baseten and the config holds its name.
+        """
+        secret = self._model.base_checkpoint_secret
+        if secret is None:
+            return None
+        return WeightsAuth(auth_method="CUSTOM_SECRET", auth_secret_name=secret)
 
     async def _refuse(
         self, service: ServiceClient, reported: Capacity, deployment_id: str | None

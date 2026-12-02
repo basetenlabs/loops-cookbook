@@ -153,7 +153,7 @@ class Trainer(FakeTrainer):
 if __name__ == "__main__":
     run.build_renderer = renderer_for
     recipe._tokenizer_decode = lambda *_: (renderer_for(None).detokenize, ())
-    recipe.Trainer = lambda *args: Trainer()
+    recipe.Trainer = lambda *args, **kwargs: Trainer()
     run.SERIAL_SECONDS = -1
     code = command.main([{command!r}, {str(config)!r}])
     (directory / "children").write_text(json.dumps([p.pid for p in multiprocessing.active_children()]))

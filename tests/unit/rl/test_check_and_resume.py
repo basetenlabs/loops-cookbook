@@ -18,6 +18,7 @@ from support.resume import resumed_offline
 
 from loops_cookbook.resources.api import ResourceScope
 from loops_cookbook.rl import cli
+from loops_cookbook.rl import recipe as rl_recipe
 
 ROOT = Path(__file__).resolve().parents[3]
 PATTERN = ROOT / "patterns" / "custom_runtime" / "in_process_direct"
@@ -81,7 +82,13 @@ def test_check_passes_offline_and_says_the_model_was_not_checked(
 # ------------------------------------------------------------ check of a resume
 
 
-def _prior_run(tmp_path: Path, provider: FakeProvider, *, base_model: str = "m"):
+def _prior_run(
+    tmp_path: Path,
+    provider: FakeProvider,
+    *,
+    base_model: str = "m",
+    base_checkpoint: str | None = None,
+):
     """A prior run's directory: one resource left in its journal, and a step manifest."""
     directory = tmp_path / "runs" / "prior-1-deadbeef"
     journal = registry_at(directory / "state", provider, run_id=directory.name)
@@ -98,6 +105,7 @@ def _prior_run(tmp_path: Path, provider: FakeProvider, *, base_model: str = "m")
                 "contract": {"training": {"base_model": base_model, "lora_rank": 32}},
                 "run_id": directory.name,
                 "run_directory": str(directory),
+                "base_checkpoint": base_checkpoint,
             }
         )
     )
@@ -132,6 +140,37 @@ def test_check_refuses_a_resume_whose_weights_cannot_load(loops_check, tmp_path)
     code, _, err = loops_check(write_config(tmp_path, {"training": {"resume_from": manifest}}))
     assert code == 2
     assert "this checkpoint's weights cannot load into this run (base_model: 'other' -> 'm')" in err
+
+
+def test_check_refuses_a_resume_on_another_base_checkpoint(loops_check, tmp_path):
+    _, journal, manifest = _prior_run(
+        tmp_path, FakeProvider(), base_checkpoint="hf://acme/merged@5f3e2a1"
+    )
+    journal.journal.close()
+    code, _, err = loops_check(write_config(tmp_path, {"training": {"resume_from": manifest}}))
+    assert code == 2
+    assert (
+        "the checkpoint's weights were trained on base checkpoint hf://acme/merged@5f3e2a1, "
+        "but [model] base_checkpoint is unset"
+    ) in err
+
+
+def test_a_resume_trains_on_the_base_checkpoint_its_run_recorded(tmp_path):
+    """``@main`` may name a newer commit by now than the one the adapter was trained on."""
+    _, journal, manifest = _prior_run(
+        tmp_path, FakeProvider(), base_checkpoint="hf://acme/merged@5f3e2a1"
+    )
+    journal.journal.close()
+    config = cli.load_training_config(
+        write_config(
+            tmp_path,
+            {
+                "model": {"base_checkpoint": "hf://acme/merged@main"},
+                "training": {"resume_from": manifest},
+            },
+        )
+    )
+    assert rl_recipe.assemble(config).trainer.base_checkpoint == "hf://acme/merged@5f3e2a1"
 
 
 def test_check_takes_init_from_as_a_loops_uri_not_a_path(loops_check, tmp_path):

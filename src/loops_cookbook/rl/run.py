@@ -1469,7 +1469,7 @@ class Run:
         else:
             logger.info("Loops run %s -- reuse it with reuse_from_run_id:", run_id)
         note(f"  {self.loops_url}")
-        record_identity(self.out, run_id)
+        record_identity(self.out, run_id, base_checkpoint=self.trainer.base_checkpoint)
 
     @property
     def notice(self) -> str | None:
@@ -1616,6 +1616,7 @@ class Run:
             affinity_namespace=self._affinity_namespace,
             run_id=self.run_id,
             run_directory=str(self.out),
+            base_checkpoint=self.trainer.base_checkpoint,
             seq=self._manifest_order.next(),
         ).write(self.out, report.step)
 
@@ -2474,8 +2475,14 @@ class Run:
             leases = self._lease(self._lease_wiring())
             settings = self._driver_settings()
             access = self._open_access(renderers)
-            if self._resume is None and not config.training.init_from:
-                # The base model's eval. A run that starts from other weights has none.
+            # The base model's eval. A run that starts from other weights has none. A run
+            # on a base checkpoint has none either, because a standalone sampler serves
+            # base_model's own weights.
+            if (
+                self._resume is None
+                and not config.training.init_from
+                and not config.model.base_checkpoint
+            ):
                 self._start_eval(-1, None, self.trainer.policy_version)
 
             def driver(

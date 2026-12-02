@@ -37,7 +37,7 @@ async def test_loaded_project_keeps_files_overrides_and_output_after_chdir(
     monkeypatch.setattr(sys, "path", list(sys.path))
     trainers = []
 
-    def trainer(*args):
+    def trainer(*args, **kwargs):
         result = FakeTrainer()
         trainers.append(result)
         return result

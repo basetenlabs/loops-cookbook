@@ -179,13 +179,17 @@ def report_finished(end: int, bound: str, more: str) -> None:
     logger.info("%s", finished_message(end, bound, more))
 
 
-def record_identity(out: Path, run_id: str, *, name: str = "run.json") -> None:
-    """Write down which Loops run this is.
+def record_identity(
+    out: Path, run_id: str, *, name: str = "run.json", base_checkpoint: str | None = None
+) -> None:
+    """Write down which Loops run this is, and the base checkpoint it trains on, if any.
 
     This never raises, because the run is already provisioned, and a disk error here
     must not fail it.
     """
-    record = {"run_id": run_id, "url": loops_url(run_id), "started_at": time()}
+    record: dict[str, Any] = {"run_id": run_id, "url": loops_url(run_id), "started_at": time()}
+    if base_checkpoint is not None:
+        record["base_checkpoint"] = base_checkpoint
     try:
         out.mkdir(parents=True, exist_ok=True)
         (out / name).write_text(json.dumps(record, indent=2))
@@ -302,6 +306,11 @@ class Manifest(BaseModel):
     next_step: int = Field(ge=0)
     run_id: str = Field(min_length=1)
     run_directory: str = Field(min_length=1)
+    base_checkpoint: str | None = None
+    """The base checkpoint the trainer state was trained on, as Loops pinned it.
+
+    It is ``None`` for base_model's own weights, and in a manifest written before
+    manifests had it."""
     seq: int | None = Field(default=None, ge=0)
     """The manifest's place in the order the run directory's manifests were written.
 

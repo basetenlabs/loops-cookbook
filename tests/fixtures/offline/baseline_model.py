@@ -205,6 +205,8 @@ class BaselineSampler:
 class BaselineTrainer:
     """The trainer port with no network: counts versions and keeps every datum."""
 
+    base_checkpoint = None
+
     def __init__(self):
         self.policy_version = 0
         self.resumed_step = 0

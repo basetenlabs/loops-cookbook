@@ -89,6 +89,9 @@ class TrainerPort(Protocol):
     @property
     def run_id(self) -> str | None: ...
 
+    @property
+    def base_checkpoint(self) -> str | None: ...
+
     async def start(self) -> None: ...
 
     async def update(self, step: int, datums: Sequence[Datum], learning_rate: float) -> Update: ...
@@ -109,11 +112,18 @@ class TrainerPort(Protocol):
 class Trainer(LoopsTrainer):
     """A LoRA trainer with no sampler, because SFT trains on fixed data and serves nothing."""
 
-    def __init__(self, config: Config, resume_from: str | None = None) -> None:
+    def __init__(
+        self,
+        config: Config,
+        resume_from: str | None = None,
+        *,
+        base_checkpoint: str | None = None,
+    ) -> None:
         """Configure the trainer from ``config``.
 
         ``resume_from`` is the remote trainer state that a checkpoint manifest names. A
         fresh run starts from the weights that ``[training] init_from`` names, if any.
+        ``base_checkpoint`` is the base checkpoint that the manifest recorded.
         """
         super().__init__(
             model=config.model,
@@ -122,6 +132,7 @@ class Trainer(LoopsTrainer):
             resume_from=resume_from,
             init_from=config.training.init_from,
             init_from_optimizer=config.training.init_from_optimizer,
+            base_checkpoint=base_checkpoint,
         )
         self._training = config.training
 

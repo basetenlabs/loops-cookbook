@@ -30,6 +30,7 @@ from loops_cookbook.rl.trainer import Trainer, TrainerPort
 from loops_cookbook.run_record import finished, finished_message, manifests
 from loops_cookbook.runtime.api import RuntimeCapabilities, RuntimeFactory
 from loops_cookbook.runtime.context import import_factory
+from loops_cookbook.settings import recorded_base_checkpoint
 from loops_cookbook.trainer import Capacity, check_served_model
 
 
@@ -63,8 +64,18 @@ def assemble(
     trainer that never provisions, and tests pass fakes.
     """
     resume = Manifest.resume_from(config.training.resume_from)
+    # Checked whether or not a trainer is supplied, so that ``check`` refuses it too.
+    base_checkpoint = (
+        recorded_base_checkpoint(config.model.base_checkpoint, resume.base_checkpoint)
+        if resume
+        else None
+    )
     if trainer is None:
-        trainer = Trainer(config, resume.trainer_state_path if resume else None)
+        trainer = Trainer(
+            config,
+            resume.trainer_state_path if resume else None,
+            base_checkpoint=base_checkpoint,
+        )
     return Run(
         config,
         trainer,
@@ -108,6 +119,8 @@ class SavedWeights:
     policy_version: int = 0
     trainer_state: str | None = None
     """Otherwise, the trainer state, which a trainer must first save for a sampler."""
+    base_checkpoint: str | None = None
+    """The base checkpoint that the trainer state was trained on, as its manifest records it."""
 
 
 def saved_weights(directory: Path, step: int) -> SavedWeights:
@@ -142,12 +155,30 @@ def saved_weights(directory: Path, step: int) -> SavedWeights:
         if not retrained:
             return SavedWeights(row["path"], row["policy_version"])
     if manifest is not None:
-        return SavedWeights(trainer_state=manifest["trainer_state_path"])
+        return SavedWeights(
+            trainer_state=manifest["trainer_state_path"],
+            base_checkpoint=manifest.get("base_checkpoint"),
+        )
     steps = sorted(kept.keys() | states.keys())
     raise ValueError(
         f"{directory} kept no weights for step {step}. It can evaluate "
         + (", ".join(map(str, steps)) if steps else "only the base model")
     )
+
+
+def trained_base_checkpoint(directory: Path, config: Config) -> str | None:
+    """Return the base checkpoint that run ``directory`` trains on, or ``None`` for base_model.
+
+    The run's ``run.json`` says which base the run trains on, whatever the config says
+    now. A record without the field predates base checkpoints, so that run trains on
+    base_model. Only a directory with no readable record falls back to the config.
+    """
+    try:
+        record = json.loads((directory / "run.json").read_text())
+    except (OSError, ValueError):
+        return config.model.base_checkpoint
+    recorded = record.get("base_checkpoint") if isinstance(record, dict) else None
+    return recorded if isinstance(recorded, str) and recorded else None
 
 
 async def evaluate(
@@ -174,6 +205,12 @@ async def evaluate(
             f"no eval set {', '.join(map(repr, unknown))}. The config's eval sets are "
             + (", ".join(map(repr, names)) or "none")
         )
+    if step < 0 and (base := trained_base_checkpoint(directory, config)):
+        raise ValueError(
+            f"there is no base eval for {directory}, because it trains on base checkpoint "
+            f"{base} and a standalone sampler serves base_model's own weights. Evaluate an "
+            "update instead"
+        )
     weights = saved_weights(directory, step)
     # The run evaluated is ``directory``, whatever run the config resumes training
     # from. Only the sets named are built.
@@ -184,6 +221,15 @@ async def evaluate(
             "eval": config.eval.model_copy(update={"sets": chosen}),
         }
     )
+    if trainer is None and weights.trainer_state is not None:
+        # Only trainer state needs a trainer, which must load it onto the base it was
+        # trained on.
+        trainer = Trainer(
+            config,
+            base_checkpoint=recorded_base_checkpoint(
+                config.model.base_checkpoint, weights.base_checkpoint
+            ),
+        )
     adapters = await create_adapters(config.providers)
     try:
         run = assemble(
@@ -279,6 +325,8 @@ class CheckReport:
         """Return the human-readable report that `loops check` prints."""
         config, capabilities = self.config, self.capabilities
         lines = [self.model_check]
+        if config.model.base_checkpoint:
+            lines.append(f"Base checkpoint: {config.model.base_checkpoint}")
         lines.append(f"Rollout runtime: {config.rollout_runtime.factory}; tasks: {len(self.tasks)}")
         mode = self.model_access.value if self.model_access else "unresolved"
         lines.append(
@@ -346,6 +394,8 @@ class CheckReport:
                 if self.resume_step is not None
                 else "init_from"
                 if config.training.init_from
+                else "base_checkpoint"
+                if config.model.base_checkpoint
                 else None,
             )
             for eval_set in self.eval_sets

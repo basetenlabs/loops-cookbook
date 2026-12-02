@@ -15,6 +15,7 @@ from loops_cookbook.cancellation import see_through
 from loops_cookbook.cli import ConfigSource
 from loops_cookbook.llm.factory import load_tokenizer
 from loops_cookbook.run_record import finished, finished_message
+from loops_cookbook.settings import recorded_base_checkpoint
 from loops_cookbook.sft.config import Config
 from loops_cookbook.sft.run import (
     Manifest,
@@ -75,6 +76,8 @@ async def check(config: Config, *, load: Callable[[str], Any] = load_tokenizer) 
     between preparation stages and rows, then waits for active workers.
     """
     resume = Manifest.resume_from(config.training.resume_from)
+    if resume is not None:
+        recorded_base_checkpoint(config.model.base_checkpoint, resume.base_checkpoint)
     planned = await prepare(config)
     if resume is not None:
         check_resume(resume, planned.digest, planned.schedule)
@@ -133,8 +136,18 @@ def assemble(
     it renders the dataset.
     """
     resume = Manifest.resume_from(config.training.resume_from)
+    # A resume trains on the base checkpoint that its run recorded.
+    base_checkpoint = (
+        recorded_base_checkpoint(config.model.base_checkpoint, resume.base_checkpoint)
+        if resume
+        else None
+    )
     if trainer is None:
-        trainer = Trainer(config, resume.trainer_state_path if resume else None)
+        trainer = Trainer(
+            config,
+            resume.trainer_state_path if resume else None,
+            base_checkpoint=base_checkpoint,
+        )
     return Run(config, trainer, renderer, resume=resume)
 
 

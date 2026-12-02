@@ -58,6 +58,8 @@ These settings name the policy being trained and the compute it is configured fo
 | `max_seq_len` | integer, ≥ 1 | `None` | The trainer's token budget for each sequence. RL defaults to the model's own limit. SFT requires it, so that check can refuse a row longer than this before anything is provisioned. |
 | `renderer` | string | `None` | The renderer factory, written as module:callable. By default the cookbook uses its own renderer for the models it renders, which docs/reference/renderers.md lists. For other models, Prime detects the renderer from the tokenizer. |
 | `renderer_chat_template_kwargs` | table | empty | Model-specific renderer options. On the command line, pass them as JSON. |
+| `base_checkpoint` | string | `None` | A merged checkpoint of base_model to train the LoRA adapter on, in place of base_model's own weights. Give hf://<org>/<repo>, optionally with @<revision>. Or give an s3://, gs://, r2://, cw:// or azure:// path, or bt://<project>@<job_id>/<checkpoint> for a Baseten Training checkpoint. It needs [compute] scope = "dedicated". Your organization must also have custom base checkpoints enabled on Loops. base_model still chooses the hardware, and the tokenizer still loads from tokenizer or base_model. |
+| `base_checkpoint_secret` | string | `None` | The name of the Baseten team secret that Loops reads base_checkpoint with. The secret holds a Hugging Face token for hf://, or the store's credentials for an object store. A bt:// checkpoint takes no secret. When this is unset, Loops reads an hf:// checkpoint with the team secret hf_access_token, if it exists. |
 | `reasoning_efforts` | table | empty | The reasoning_effort values a request may send. Each value maps to the renderer_chat_template_kwargs entries it overrides. The run rejects a request that sends a value not declared here. |
 
 ## `[sampling]`
@@ -356,6 +358,8 @@ An SFT config, `recipe = "sft"`, has its own TOML. Its `[model]`, `[compute]` an
 | `max_seq_len` | integer, ≥ 1 | *required* | The trainer's token budget for each sequence. RL defaults to the model's own limit. SFT requires it, so that check can refuse a row longer than this before anything is provisioned. |
 | `renderer` | string | `None` | The renderer factory, written as module:callable. By default the cookbook uses its own renderer for the models it renders, which docs/reference/renderers.md lists. For other models, Prime detects the renderer from the tokenizer. |
 | `renderer_chat_template_kwargs` | table | empty | Model-specific renderer options. On the command line, pass them as JSON. |
+| `base_checkpoint` | string | `None` | A merged checkpoint of base_model to train the LoRA adapter on, in place of base_model's own weights. Give hf://<org>/<repo>, optionally with @<revision>. Or give an s3://, gs://, r2://, cw:// or azure:// path, or bt://<project>@<job_id>/<checkpoint> for a Baseten Training checkpoint. It needs [compute] scope = "dedicated". Your organization must also have custom base checkpoints enabled on Loops. base_model still chooses the hardware, and the tokenizer still loads from tokenizer or base_model. |
+| `base_checkpoint_secret` | string | `None` | The name of the Baseten team secret that Loops reads base_checkpoint with. The secret holds a Hugging Face token for hf://, or the store's credentials for an object store. A bt:// checkpoint takes no secret. When this is unset, Loops reads an hf:// checkpoint with the team secret hf_access_token, if it exists. |
 
 ## SFT `[data]`
 

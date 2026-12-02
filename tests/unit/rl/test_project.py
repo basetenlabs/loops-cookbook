@@ -69,7 +69,7 @@ class Answer(Episode[None, None]):
     (source / "train.json").write_text(values.model_dump_json())
     trainers = []
 
-    def trainer(*args):
+    def trainer(*args, **kwargs):
         result = BaselineTrainer()
         trainers.append(result)
         return result
