@@ -126,7 +126,8 @@ class TerminalAgent(LoopsAgent):
                 )
             except SandboxGone:
                 # No command can bring the sandbox back, so the episode can't go on.
-                # harbor.yaml excludes SandboxLost from retries, so the rollout fails.
+                # Raising ends the attempt. [rollout] max_rollout_retries decides
+                # whether the run tries it again in a fresh sandbox.
                 raise
             except Exception as exc:  # noqa: BLE001 - any other sandbox failure is
                 # the model's problem to react to, not the rollout's to die from.
