@@ -496,7 +496,7 @@ async def test_a_sandbox_deleted_under_a_command_is_lost_not_a_silent_success(
     attaching(api, log, vanishes="sleep")
     await env.start(force_build=False)
     assert (await env.exec("echo fine")).return_code == 0
-    # Agents catch the public, provider-neutral type to let the run retry the rollout.
+    # Agents catch the public, provider-neutral type to end the rollout.
     with pytest.raises(SandboxGone, match="the sandbox is gone") as lost:
         await env.exec("sleep 120")
     assert isinstance(lost.value, SandboxLost)

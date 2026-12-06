@@ -32,8 +32,10 @@ The example has these files:
   that needs another directory must `cd` to it.
 - `harbor.yaml` pins the official Terminal-Bench 2.1 dataset. It selects Blaxel through
   the cookbook's environment class, `loops_cookbook.harbor.blaxel:BlaxelEnvironment`.
-  Its `retry` block applies only to a task whose verifier runs in a separate sandbox.
-  The run retries a trial whose sandbox or agent fails, up to `max_rollout_retries`.
+  Its `retry` block sets the regrades for a task whose verifier runs in a separate
+  sandbox. The block also lists the exceptions that fail a trial without a retry. The
+  run retries a trial whose agent fails, up to `max_rollout_retries`. A trial whose
+  sandbox is lost fails at once, so its group doesn't wait for a fresh attempt.
 - `train.toml` runs in async mode, with eight rollouts per group, four groups per update
   and 50 updates, on serverless Loops.
 - `echo_loss.py` and `train_echo.toml` run the same training with
