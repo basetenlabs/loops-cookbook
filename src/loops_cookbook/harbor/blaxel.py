@@ -63,7 +63,7 @@ class SandboxLost(SandboxGone):
     """Raised when the sandbox went away under a command.
 
     The sandbox may have been deleted, reaped, or kept past its time to live (TTL). It is
-    a ``SandboxGone``, so an agent can catch the public type and end the rollout,
+    a ``SandboxGone``, so an agent can catch the public type and end the attempt,
     whichever provider ran the sandbox.
     """
 
