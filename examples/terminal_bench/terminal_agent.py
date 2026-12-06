@@ -9,6 +9,7 @@ from pydantic import Field, create_model
 from loops_cookbook.harbor import LoopsAgent
 from loops_cookbook.llm import ContextWindowExceeded, ToolMessage, ToolSchema
 from loops_cookbook.model_access import ModelAccessMode
+from loops_cookbook.resources import SandboxGone
 
 SYSTEM_PROMPT = (
     "You are a skilled software engineer working in a sandboxed environment. "
@@ -123,8 +124,12 @@ class TerminalAgent(LoopsAgent):
                 result = await environment.exec(
                     arguments.command, cwd="/", timeout_sec=self.options.command_timeout
                 )
-            except Exception as exc:  # noqa: BLE001 - any sandbox failure is the
-                # model's problem to react to, not the rollout's to die from.
+            except SandboxGone:
+                # No command can bring the sandbox back, so the episode can't go on.
+                # Raising lets the run retry the rollout in a fresh sandbox.
+                raise
+            except Exception as exc:  # noqa: BLE001 - any other sandbox failure is
+                # the model's problem to react to, not the rollout's to die from.
                 # The error is handled, so no stack is logged. The model is told the
                 # command failed and decides what to do next. The traceback is the same
                 # frames into the sandbox client every time, and emitting it at ERROR

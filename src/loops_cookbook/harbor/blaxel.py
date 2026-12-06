@@ -56,14 +56,20 @@ from loops_cookbook.providers.blaxel.incidents import (
     workload_failed,
 )
 from loops_cookbook.providers.blaxel.usage import attach
-from loops_cookbook.resources.api import ResourceHandle, ResourceRequest
+from loops_cookbook.resources.api import ResourceHandle, ResourceRequest, SandboxGone
 
 
-class SandboxLost(RuntimeError):
+class SandboxLost(SandboxGone):
     """Raised when the sandbox went away under a command.
 
-    The sandbox may have been deleted, reaped, or kept past its time to live (TTL).
+    The sandbox may have been deleted, reaped, or kept past its time to live (TTL). It is
+    a ``SandboxGone``, so an agent can catch the public type and let the run retry the
+    rollout, whichever provider ran the sandbox.
     """
+
+    def __init__(self, reason: str) -> None:
+        # The reason is already a sentence, so it skips SandboxGone's name template.
+        RuntimeError.__init__(self, reason)
 
 
 def content_image_name(

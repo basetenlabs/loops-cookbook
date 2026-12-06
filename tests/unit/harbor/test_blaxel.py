@@ -489,14 +489,17 @@ async def test_a_sandbox_deleted_under_a_command_is_lost_not_a_silent_success(
 ):
     """Harbor would report exit 0 and no output; the environment says the sandbox is gone."""
     from loops_cookbook.harbor.blaxel import SandboxLost
+    from loops_cookbook.resources import SandboxGone
 
     env = environment()
 
     attaching(api, log, vanishes="sleep")
     await env.start(force_build=False)
     assert (await env.exec("echo fine")).return_code == 0
-    with pytest.raises(SandboxLost, match="the sandbox is gone"):
+    # Agents catch the public, provider-neutral type to let the run retry the rollout.
+    with pytest.raises(SandboxGone, match="the sandbox is gone") as lost:
         await env.exec("sleep 120")
+    assert isinstance(lost.value, SandboxLost)
     with pytest.raises(SandboxLost):
         await env.exec("python train.py")
     assert not any("python train.py" in entry for entry in log)  # never sent: it is gone
