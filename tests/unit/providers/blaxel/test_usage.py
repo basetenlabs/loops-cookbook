@@ -75,6 +75,8 @@ async def test_attach_refuses_a_sandbox_that_is_not_the_one_provisioned(blaxel, 
 
 async def test_attach_is_bounded_by_its_deadline(blaxel):
     blaxel.statuses = ["DEPLOYING"]
-    with pytest.raises(TimeoutError):
+    with pytest.raises(ProvisioningFailure, match=r"attach .* 0\.05s") as failure:
         await usage.attach(RESOURCE, timeout_seconds=0.05, sleep=no_wait)
+    assert failure.value.resource == RESOURCE
+    assert isinstance(failure.value.__cause__, TimeoutError)
     assert all(closed(read) for read in blaxel.reads)
