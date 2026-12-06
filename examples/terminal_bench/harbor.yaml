@@ -30,10 +30,25 @@ environment:
     # rollout: at 4h it would have taken 49 of the last run's 4,771 trials.
     ttl: 8h
 retry:
-  # Only separate-verifier regrades use this block: a trial whose sandbox or agent fails
-  # is retried by the run, through [rollout] max_rollout_retries. Terminal-Bench verifies
-  # in the agent's own sandbox, so this applies only if a task's verifier is separate.
+  # The retry counts and waits below apply only to separate-verifier regrades.
+  # Terminal-Bench verifies in the agent's own sandbox, so they apply only if a task's
+  # verifier is separate. The run retries any other failed trial itself, up to
+  # [rollout] max_rollout_retries.
   max_retries: 4
   min_wait_sec: 5
   wait_multiplier: 2
   max_wait_sec: 60
+  # The run fails a trial at once, without a retry, when it raises one of these types.
+  # The list keeps Harbor's defaults. It adds SandboxLost, because a retry would hold
+  # up the trial's whole group while a fresh sandbox starts and the agent begins again.
+  exclude_exceptions:
+    - AgentTimeoutError
+    - VerifierTimeoutError
+    - RewardFileNotFoundError
+    - RewardFileEmptyError
+    - VerifierOutputParseError
+    - ApiUsageLimitError
+    - AgentSafetyRefusalError
+    - AgentAuthenticationError
+    - ModelNotFoundError
+    - SandboxLost

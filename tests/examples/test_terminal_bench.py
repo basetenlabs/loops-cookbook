@@ -34,6 +34,20 @@ def test_native_options_reject_invalid_settings(options):
         TerminalAgent.parse_options(options, {})
 
 
+def test_a_lost_sandbox_fails_the_trial_without_a_retry():
+    """A retry would hold up the whole group, so the job excludes SandboxLost from retries.
+
+    Setting the list replaces Harbor's defaults, so the job must keep every one of them.
+    """
+    from harbor.models.job.config import RetryConfig
+
+    from loops_cookbook.harbor.blaxel import SandboxLost
+
+    excluded = set(yaml.safe_load(JOB.read_text())["retry"]["exclude_exceptions"])
+    assert SandboxLost.__name__ in excluded
+    assert RetryConfig().exclude_exceptions <= excluded
+
+
 def _reply(*, truncated=False, usable=True, content="done", tool_calls=(), clamped_from=None):
     """Mirrors the facts a real reply reports, and whether the budget lowered its limit."""
     return NS(

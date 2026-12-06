@@ -63,8 +63,8 @@ class SandboxLost(SandboxGone):
     """Raised when the sandbox went away under a command.
 
     The sandbox may have been deleted, reaped, or kept past its time to live (TTL). It is
-    a ``SandboxGone``, so an agent can catch the public type and let the run retry the
-    rollout, whichever provider ran the sandbox.
+    a ``SandboxGone``, so an agent can catch the public type and end the rollout,
+    whichever provider ran the sandbox.
     """
 
     def __init__(self, reason: str) -> None:
