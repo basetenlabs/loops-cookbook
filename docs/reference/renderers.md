@@ -477,7 +477,6 @@ independent checks hold it there:
 - Router replay, also called R3, lets the trainer of a mixture-of-experts (MoE) model
   replay the expert routes that the sampler used. It is the strongest of the three
   checks. The trainer checks every token it scores against the sampler's record of the
-  generation that the token came from. It covers only text prompts, because Loops
-  records only those, and only MoE models, because a dense model has no routes to
-  replay. Router replay is off unless you set `[training] router_replay = true`. Leave
+  generation that the token came from. It covers text and image prompts on MoE models.
+  Router replay is off unless you set `[training] router_replay = true`. Leave
   it off for a dense model, or Loops records each generation for nothing.

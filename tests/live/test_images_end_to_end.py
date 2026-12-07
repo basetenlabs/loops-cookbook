@@ -2,8 +2,7 @@
 
 ``loops run`` trains the job in ``vision_job/``: the agent's ``look`` tool returns
 each card's PNG as an image part, over several turns, and the verifier scores the
-answer. Loops cannot record an image prompt, so the job declares its images and trains
-without router replay. The step training, or the run stopping on groups that all
+answer. The step training, or the run stopping on groups that all
 scored the same, is the pass; either needs every graded rollout to have gone through
 the image path. The Loops run is deactivated and its resources proven released, whatever the
 outcome.

@@ -26,6 +26,15 @@ from baseten.loops.models import (
     ModelInput,
 )
 
+
+def target_token_ids(model_input: ModelInput) -> list[int]:
+    """Flatten text targets and fill masked media positions with vocabulary ID zero."""
+    tokens: list[int] = []
+    for chunk in model_input.chunks:
+        tokens.extend(chunk.tokens if isinstance(chunk, EncodedTextChunk) else [0] * chunk.length)
+    return tokens
+
+
 type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
 type PromptChunk = EncodedTextChunk | ImageChunk | ImageAssetPointerChunk
 

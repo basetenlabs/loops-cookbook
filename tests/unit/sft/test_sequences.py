@@ -10,7 +10,6 @@ from support.rl_sft import chat_row
 from loops_cookbook.llm.rendering import RenderedConversation
 from loops_cookbook.sft.data import ChatExample, Row, TokenExample
 from loops_cookbook.sft.sequences import (
-    IGNORE_INDEX,
     Refused,
     SupervisedSequence,
     check_renderer,
@@ -48,8 +47,21 @@ def test_a_tokens_row_trains_exactly_its_weights_with_no_renderer():
     (sequence,) = supervise(row(example), None, max_seq_len=64).sequences
     datum = sequence.datum()
     assert datum.model_input.to_ints() == [7, 8, 9]
-    assert datum.loss_fn_inputs["target_tokens"].data == [8, IGNORE_INDEX, 10]
+    assert datum.loss_fn_inputs["target_tokens"].data == [8, 9, 10]
     assert datum.loss_fn_inputs["weights"].data == [1.0, 0.0, 1.0]
+
+
+def test_sft_masks_image_targets_but_can_train_a_text_token_zero():
+    image = ImageChunk(data=b"image", format="png", expected_tokens=2)
+    prompt = ModelInput(
+        chunks=[EncodedTextChunk(tokens=[1]), image, EncodedTextChunk(tokens=[2, 0])]
+    )
+    datum = SupervisedSequence(
+        "row", [1, 7, 7, 2, 0], prompt, [False, False, False, False, True]
+    ).datum()
+    assert datum.model_input.chunks[1] == image
+    assert datum.loss_fn_inputs["target_tokens"].data == [0, 0, 2, 0]
+    assert datum.loss_fn_inputs["weights"].data == [0, 0, 0, 1]
 
 
 @pytest.mark.parametrize(

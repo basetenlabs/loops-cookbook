@@ -159,13 +159,11 @@ class LeaseWiring:
     on_transcript: Callable[[AttemptIdentity, SealedTranscript], Awaitable[None]] | None = None
     # Returns the policy version at which the handle from ``sampler`` was published.
     sampler_version: Callable[[], int | None] = lambda: None
-    # Whether the sampler records every generation for router replay. It records text only.
+    # Whether to capture expert routes for each generation.
     records_generations: bool = False
     # The score-centering capture option that every generation passes to the sampler,
     # such as {"score_centering_samples": 8}.
     score_capture: Mapping[str, int] = field(default_factory=dict[str, int])
-    # A prompt with images reached a sampler that records generations.
-    on_unrecordable_prompt: Callable[[], None] = lambda: None
 
     def __post_init__(self) -> None:
         if self.on_transcript is not None and not self.records_transcripts:
@@ -457,13 +455,6 @@ class AttemptLease:
     ) -> Sample:
         sampler, sampler_version = self._handle()
         has_images = any(chunk.type != "encoded_text" for chunk in prompt.prompt_input.chunks)
-        if has_images and self._wiring.records_generations:
-            self._wiring.on_unrecordable_prompt()
-            raise SamplingFailure(
-                "this prompt has images, and Loops cannot record an image prompt for router "
-                "replay. Set [rollout_runtime] has_images = true and [training] "
-                "router_replay = false"
-            )
         capture: dict[str, Any] = dict(self._wiring.score_capture)
         try:
             response = await sampler.sample_async(
@@ -474,8 +465,6 @@ class AttemptLease:
                 # Loops traces the request by this ID. It is the same for every
                 # attempt at the rollout, so a retry does not count as a new rollout.
                 rollout_id=self._rollout_id,
-                # A recorded generation carries its routes for router replay. Every
-                # other generation tells the sampler not to capture them.
                 include_routed_experts=self._wiring.records_generations,
                 # The config refuses score centering on an SDK that can't take these
                 # keywords, so on such an SDK the capture is empty.

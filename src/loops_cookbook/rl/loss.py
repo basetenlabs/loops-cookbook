@@ -8,8 +8,8 @@ tensor per datum. It returns a scalar loss tensor and float metrics.
 Loops scores every text position of a datum, including the prompt and the
 environment's tokens between turns. A datum's ``loss_fn_inputs`` hold these entries:
 
-- ``target_tokens`` holds the next token at every position. It is -100 at image
-  positions, where there is no next token, and the logprobs are zero there.
+- ``target_tokens`` holds the next token at every position. A target that falls inside an
+  image uses vocabulary ID zero. Its logprob scores that placeholder.
 - ``actions`` is 1.0 at the agent's own tokens, which are the ones the recipe trains.
 - ``advantages`` and ``logprobs`` hold the rollout's advantage and the sampler's
   logprobs at the actions, as ``rl/grpo.py`` builds them.

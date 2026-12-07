@@ -220,10 +220,7 @@ def image_prompt():
 
 
 @pytest.mark.parametrize("records", [False, True])
-async def test_a_recording_sampler_is_never_sent_an_image_prompt(records):
-    """Loops records text prompts only: under replay, an image prompt fails here, says
-    which settings to change, and never reaches the sampler."""
-
+async def test_image_prompts_capture_scores_with_optional_routes(records):
     class Echoing(Sampler):
         """Echoes the expanded prompt, as a sampler does for an image."""
 
@@ -239,17 +236,14 @@ async def test_a_recording_sampler_is_never_sent_an_image_prompt(records):
                 ],
             )
 
-    sampler, said = Echoing(), []
+    sampler = Echoing()
     attempt, _, _ = lease(
-        sampler, records_generations=records, on_unrecordable_prompt=lambda: said.append(1)
+        sampler, records_generations=records, score_capture={"score_centering_top_k": 8}
     )
-    if records:
-        with pytest.raises(SamplingFailure, match="has_images = true"):
-            await attempt.generate("main", image_prompt(), PARAMS, conversation_id="c")
-        assert sampler.requests == [] and said == [1]
-    else:
-        await attempt.generate("main", image_prompt(), PARAMS, conversation_id="c")
-        assert len(sampler.requests) == 1 and said == []
+    await attempt.generate("main", image_prompt(), PARAMS, conversation_id="c")
+    (request,) = sampler.requests
+    assert request["include_routed_experts"] is records
+    assert request["score_centering_top_k"] == 8
 
 
 @pytest.mark.parametrize(

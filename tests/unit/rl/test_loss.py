@@ -75,5 +75,5 @@ def test_an_image_position_is_never_a_target():
     first = make_sample("a", (1, 2, 5, 5, 8), (9,), (-0.1,), 0, prompt_input=prompt_input)
     (row,) = build_rows(make_rollout("t", "g", "r", (first,)), 0.5)
     inputs = scored_datum(row).loss_fn_inputs
-    assert inputs["target_tokens"].data == [2, -100, -100, 8, 9]
+    assert inputs["target_tokens"].data == [2, 0, 0, 8, 9]
     assert inputs["actions"].data == [0.0, 0.0, 0.0, 0.0, 1.0]

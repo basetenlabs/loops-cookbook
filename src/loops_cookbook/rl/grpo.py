@@ -20,11 +20,11 @@ from statistics import fmean
 from baseten.loops import PromptProvenanceSpan, SampledProvenanceSpan
 from baseten.loops.models import Datum, EncodedTextChunk, TensorData
 
-from loops_cookbook.evidence import Rollout, Sample, TrajectoryError
+from loops_cookbook.evidence import Rollout, Sample, TrajectoryError, target_token_ids
 from loops_cookbook.rl.slices import Sliced, whole
 
 IGNORE_INDEX = -100
-"""The target at an image position, which has no token to predict."""
+"""Legacy ignore index accepted by the Loops trainer on unrecorded rows."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,14 +163,7 @@ def _row(chain: Sequence[Sample], advantage: float) -> TrainingRow:
     model_input = prompt
     if len(last.completion_ids) > 1:
         model_input = model_input.append(EncodedTextChunk(tokens=list(last.completion_ids[:-1])))
-    # This is the next token at every position. An image position has none.
-    sequence = [
-        token
-        for chunk in prompt.chunks
-        for token in (
-            chunk.tokens if isinstance(chunk, EncodedTextChunk) else [IGNORE_INDEX] * chunk.length
-        )
-    ]
+    sequence = target_token_ids(prompt)
     sequence.extend(last.completion_ids)
     targets = sequence[1:]
     weights = [0.0] * length

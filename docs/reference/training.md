@@ -49,9 +49,7 @@ training row is a Loops datum together with the positions it trains:
 - `model_input` is the chain's final prompt plus its completion, without the last
   token. The last token is only ever a target, never an input.
 - `target_tokens` holds the next token at every position, including the prompt and the
-  tool results. An image position has no next token, so its target is `-100`. Router
-  replay checks every target against the sampler's record, so the cookbook can't mask
-  a position out through its target.
+  tool results. Targets inside an image use vocabulary ID zero and carry zero advantage.
 - The row's **actions** are the positions inside a trainable completion. They are the
   agent's own tokens, and they are the only positions a built-in loss trains. Prompt
   tokens, tool results and copied history carry no advantage, so the model never
@@ -110,12 +108,8 @@ Within one optimizer step, replay is all or nothing. If any row in the batch was
 recorded, the cookbook strips the provenance from all of them, and
 `r3/unrecorded_datums` counts the rows that weren't recorded.
 
-Loops records text prompts only. A rollout runtime whose prompts carry images sets
-`[rollout_runtime] has_images = true`. A run without that setting refuses every request
-that has an image. `loops check` refuses `has_images = true` together with
-`router_replay = true`, and together with the
-[score-centered REINFORCE](#score-centered-reinforce) loss, which records every
-generation too.
+Set `[rollout_runtime] has_images = true` for a runtime whose prompts carry images.
+Image prompts support score centering with either setting of `router_replay`.
 
 ## Groups, advantages, and what gets skipped
 
@@ -641,7 +635,7 @@ def create_loss(config):
 Loops scores every text position of a datum, including the prompt and the tool results
 between turns. `fn` receives the trainer's logprobs at those positions, one tensor per
 datum. Each datum's `target_tokens` is the next token at every position. At an image,
-the target is `-100` and the logprob is zero. The `actions` input marks the agent's own
+the target is ID zero and the logprob scores that placeholder. The `actions` input marks the agent's own
 tokens, which are the ones that `advantages` and the sampler's `logprobs` describe. A
 loss that trains on tool results, but not on the task's prompt, takes the positions
 after the first action.
@@ -774,12 +768,6 @@ With this loss, the run works differently from the other built-in losses in thes
   [router replay](#from-a-rollout-to-training-rows). Every training sample request also
   asks for the capture mode you chose. Route capture still follows `router_replay`
   alone. Eval samplers record nothing, because nothing an eval samples trains.
-- Loops runs the trainers of some mixture-of-experts models with router replay always
-  on. Such a trainer replays the routes of every row that carries provenance, and this
-  loss always sends provenance. So on those models, this loss needs
-  `router_replay = true`. Otherwise the trainer refuses the first step, and the run
-  fails with a message that says to set it. On a dense model, leave `router_replay`
-  off.
 - Every row keeps its token provenance, which names the recorded generation of each
   position. The trainer reads the captured evidence through it.
 - Every generation in a row gets its sampler logprobs, including generations from
@@ -803,7 +791,6 @@ compute something else:
   but they compute something else. With `token_mean`, the trainer divides this loss by
   a different token count from the one the cookbook assumes. The cookbook applies the
   other aggregations by scaling the advantages, which doesn't scale the KL penalty.
-- It refuses `has_images = true`, because Loops can't record an image prompt.
 - It refuses a `[training.score_centering]` table that sets both modes, and the table
   with any other loss.
 

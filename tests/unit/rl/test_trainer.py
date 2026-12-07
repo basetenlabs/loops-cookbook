@@ -23,7 +23,7 @@ from support.fakes import FakeClient, Future, scored_like_sampler
 from loops_cookbook import trainer as trainer_module
 from loops_cookbook.rl.grpo import build_rows
 from loops_cookbook.rl.loss import scored_datum
-from loops_cookbook.rl.trainer import RoutesRequired, Trainer
+from loops_cookbook.rl.trainer import Trainer
 from loops_cookbook.trainer import Capacity
 
 
@@ -610,20 +610,12 @@ def replay_refused():
     )
 
 
-async def test_score_centering_on_a_replaying_trainer_says_to_turn_on_router_replay():
-    client = FakeClient()
-    client.forward_backward_async = AsyncMock(side_effect=replay_refused())
-    t = trainer(client, checkpoint_every=0, **SCORE_CENTERED)
-    with pytest.raises(RoutesRequired, match=r"router_replay = true"):
-        await t.accumulate(datums(2, recorded=True))
-
-
 @pytest.mark.parametrize(
     "settings",
-    [{**SCORE_CENTERED, "router_replay": True}, {"router_replay": True}],
-    ids=["router replay on", "other loss"],
+    [SCORE_CENTERED, {**SCORE_CENTERED, "router_replay": True}, {"router_replay": True}],
+    ids=["score only", "scores and routes", "routes only"],
 )
-async def test_a_replay_refusal_passes_through_when_router_replay_is_on(settings):
+async def test_a_replay_refusal_preserves_the_trainers_diagnosis(settings):
     client = FakeClient()
     error = replay_refused()
     client.forward_backward_async = AsyncMock(side_effect=error)

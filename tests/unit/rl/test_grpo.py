@@ -8,7 +8,6 @@ from support.builders import make_rollout, make_sample
 
 from loops_cookbook.evidence import TrajectoryError
 from loops_cookbook.rl.grpo import (
-    IGNORE_INDEX,
     advantages,
     build_rows,
     build_rows_in_slices,
@@ -107,14 +106,15 @@ def test_a_zero_advantage_row_still_counts_its_actions():
     assert row.trained_positions == 2
 
 
-def test_image_positions_have_no_target():
+def test_image_targets_are_masked_and_sampled_zero_is_an_action():
     image = ImageChunk(data=b"img", format="png", expected_tokens=2)
     prompt_input = ModelInput(
         chunks=[EncodedTextChunk(tokens=[1]), image, EncodedTextChunk(tokens=[4])]
     )
-    first = make_sample("a", (1, 7, 7, 4), (5, 6), (-0.5, -0.5), 1, prompt_input=prompt_input)
+    first = make_sample("a", (1, 7, 7, 4), (0, 6), (-0.5, -0.5), 1, prompt_input=prompt_input)
     (row,) = build_rows(make_rollout("t", "g", "r", (first,)), 1)
-    assert targets(row) == [IGNORE_INDEX, IGNORE_INDEX, 4, 5, 6]
+    assert targets(row) == [0, 0, 4, 0, 6]
+    assert row.datum.loss_fn_inputs["advantages"].data == [0, 0, 0, 1, 1]
     assert row.actions == ((3, 5),)
 
 

@@ -65,8 +65,7 @@ def reference_build_datums(trajectory, advantage, chains=None):
                 images.update(range(position, position + chunk.length))
             position += chunk.length
         targets = [
-            IGNORE_INDEX if position + 1 in images else tokens[position + 1]
-            for position in range(length)
+            0 if position + 1 in images else tokens[position + 1] for position in range(length)
         ]
         weights = [0.0] * length
         logprobs = [0.0] * length
