@@ -19,4 +19,5 @@ notes/
 
 # Data the SFT examples download and write
 examples/sft_toucan/data/
+examples/sft_decision/data/
 examples/sft_toucan/evaluation.json

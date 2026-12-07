@@ -67,8 +67,11 @@ def test_generation_keywords_cover_the_sdk_sampling_fields():
         "max_trajectory_tokens",
         "reasoning_effort",
     }
+    # Decision models read these sampling fields. An agent's conversation has no use
+    # for them.
+    decision_readout = {"logprob_token_ids", "vllm_xargs"}
     keywords = set(inspect.signature(Conversation.generate).parameters) - controls
-    assert keywords == set(SamplingParams.model_fields)
+    assert keywords == set(SamplingParams.model_fields) - decision_readout
 
 
 async def test_the_run_supplies_sampling_policy_an_agent_did_not_state():

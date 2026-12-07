@@ -17,7 +17,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "baseten-loops>=0.38.0,<0.39",  # 0.x: a minor bump can break the SDK interface
+    # The floor is the preview build that accepts the slot_readout loss. A minor bump
+    # can break the SDK interface, so the range stops before 0.39.
+    "baseten-loops>=0.38.1.dev1,<0.39",
     "pydantic>=2.7",
     "typing-extensions>=4.12",   # TypeVar defaults, for the Episode's type parameters
     "python-dotenv>=1.2",
