@@ -26,6 +26,7 @@ from baseten.loops.models import (
     TensorData,
 )
 
+from loops_cookbook.evidence import target_token_ids
 from loops_cookbook.llm.rendering import (
     Message,
     RenderedConversation,
@@ -34,8 +35,6 @@ from loops_cookbook.llm.rendering import (
     Tool,
 )
 from loops_cookbook.sft.data import Row, TokenExample
-
-IGNORE_INDEX = -100
 
 
 class TrainingRenderer(Protocol):
@@ -133,15 +132,12 @@ class SupervisedSequence:
 
     def datum(self) -> Datum:
         """Build the Loops datum, in which position ``i`` reads token ``i`` and predicts token ``i + 1``."""
-        ids, trained = self.ids, self.trained
-        length = len(ids) - 1
-        targets = [
-            token if flag else IGNORE_INDEX
-            for token, flag in zip(ids[1:], trained[1:], strict=True)
-        ]
-        weights = [float(flag) for flag in trained[1:]]
+        model_input = self.model_input
+        targets = target_token_ids(model_input)[1:]
+        length = len(targets)
+        weights = [float(flag) for flag in self._trained[1:]]
         return Datum(
-            model_input=_without_last_token(self.model_input),
+            model_input=_without_last_token(model_input),
             loss_fn_inputs={
                 "target_tokens": TensorData(data=targets, dtype="int64", shape=[length]),
                 "weights": TensorData(data=weights, dtype="float32", shape=[length]),

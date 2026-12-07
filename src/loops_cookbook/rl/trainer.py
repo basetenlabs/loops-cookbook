@@ -10,7 +10,6 @@ from time import monotonic
 from typing import Protocol
 
 from baseten.loops.models import Datum, TensorData
-from baseten.loops.promise_client import RemoteOpError
 from baseten.loops.sampling_client import SamplingClient
 
 from loops_cookbook.rl.aggregation import (
@@ -179,10 +178,6 @@ class StepReport:
         if self.aggregation is not None:
             out.update(self.aggregation.gauges())
         return out
-
-
-class RoutesRequired(RuntimeError):
-    """The trainer replays expert routes for score centering, and the sampler captured none."""
 
 
 class Trainer(LoopsTrainer):
@@ -355,24 +350,12 @@ class Trainer(LoopsTrainer):
             mismatch, server_metrics = None, {}
         else:
             averaged = trainer_averages(training)
-            try:
-                future = await self.client.forward_backward_async(
-                    datums,
-                    training.loss_fn,
-                    {**training.loss_fn_config, **token_normalization(averaged)},
-                )
-                result = await future.result_async()
-            except RemoteOpError as error:
-                # Some mixture-of-experts trainers replay routes for any batch with
-                # provenance, and this loss always sends it. Without router replay,
-                # the sampler captured no routes, so the trainer refuses.
-                replay_refused = error.error_class == "RouterReplayRefusedError"
-                if training.score_centered and not training.router_replay and replay_refused:
-                    raise RoutesRequired(
-                        "this model's trainer replays expert routes for "
-                        "score_centered_reinforce. Set [training] router_replay = true."
-                    ) from error
-                raise
+            future = await self.client.forward_backward_async(
+                datums,
+                training.loss_fn,
+                {**training.loss_fn_config, **token_normalization(averaged)},
+            )
+            result = await future.result_async()
             check_token_normalization(result.metrics, averaged)
             loss, loss_metrics = result.loss, {}
             scores = self._action_scores(rows, result.loss_fn_outputs)

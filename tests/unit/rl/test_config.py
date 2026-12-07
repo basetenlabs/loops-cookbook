@@ -512,7 +512,6 @@ def test_score_centering_takes_one_capture_mode_within_the_samplers_bounds(captu
         ({"loss_fn_config": {"kl_estimator": "k3"}}, "'k1'"),
         ({"loss_fn_config": {"skip_token_normalization": 0.0}}, "Extra inputs"),
         ({"loss_fn_config": {"clip_high_threshold": 1.2}}, "Extra inputs"),
-        ({"has_images": True}, "cannot record image prompts"),
     ],
 )
 def test_score_centering_is_refused_where_the_trainer_would_refuse_it(overrides, error):
@@ -872,15 +871,8 @@ def test_an_eval_set_name_must_fit_a_path_and_a_metric_name(name):
         )
 
 
-@pytest.mark.parametrize(
-    ("has_images", "replay", "refused"),
-    [(True, True, True), (True, False, False), (False, True, False), (False, False, False)],
-)
-def test_replay_is_refused_for_a_runtime_whose_prompts_carry_images(has_images, replay, refused):
-    """Replay records every generation, and Loops records text prompts only."""
-    values = {"has_images": has_images, "router_replay": replay}
-    if refused:
-        with pytest.raises(ValidationError, match="cannot record image prompts"):
-            make_config(**values)
-    else:
-        assert make_config(**values).rollout_runtime.has_images is has_images
+@pytest.mark.parametrize("replay", [False, True])
+def test_score_centered_image_runs_can_choose_whether_to_replay_routes(replay):
+    settings = make_config(**{**SCORE_CENTERED, "has_images": True, "router_replay": replay})
+    assert settings.training.records_generations
+    assert settings.training.router_replay is replay

@@ -1124,21 +1124,6 @@ class Run:
                 if isinstance(error, asyncio.CancelledError):
                     raise
 
-        warned_images = False
-
-        def unrecordable_prompt() -> None:
-            # Each such generation fails, and its rollout is discarded as a sampling
-            # failure. The cause is logged once, naming the settings that fix it.
-            nonlocal warned_images
-            if not warned_images:
-                warned_images = True
-                logger.warning(
-                    "A prompt has images, but [rollout_runtime] has_images = false, and router "
-                    "replay records every generation, which Loops cannot do for an image "
-                    "prompt. Its rollout fails. Set has_images = true and "
-                    "router_replay = false."
-                )
-
         # Recording copies every request, so it is on only when something reads it.
         # That is the run's trace, or a group grader, which reads each member's
         # transcript.
@@ -1172,7 +1157,6 @@ class Run:
                 if config.training.score_centering is not None
                 else {}
             ),
-            on_unrecordable_prompt=unrecordable_prompt,
             on_sample=record,
             on_discard=lambda identity, sample: dropped(identity, sample, delivered=True),
             on_undelivered=lambda identity, sample: dropped(identity, sample, delivered=False),

@@ -91,8 +91,7 @@ class RuntimeSettings(_Section):
         default=False,
         description="Whether the agent's prompts carry images. When it is false, the run "
         "refuses every request that has an image. When it is true, loops check renders a "
-        "probe image through every renderer. Loops can't record an image prompt, so router "
-        "replay and score_centered_reinforce need this to be false.",
+        "probe image through every renderer.",
     )
 
     @model_validator(mode="after")
@@ -975,24 +974,6 @@ class Config(_Section):
                     f"eval set {name!r} names file(s) {', '.join(unknown)}, which "
                     f"[rollout_runtime.files] does not have ({', '.join(known) or 'none'})"
                 )
-        return self
-
-    @model_validator(mode="after")
-    def _replay_records_text_only(self) -> Self:
-        # Router replay and score centering name the sampler's record of every
-        # generation, and Loops records only tokenized text prompts. An image prompt
-        # would fail to sample.
-        if self.rollout_runtime.has_images and self.training.router_replay:
-            raise ValueError(
-                "router_replay records every generation, and Loops cannot record image "
-                "prompts. Set [training] router_replay = false when [rollout_runtime] has_images "
-                "= true."
-            )
-        if self.rollout_runtime.has_images and self.training.score_centered:
-            raise ValueError(
-                "score_centered_reinforce records every generation, and Loops cannot record "
-                "image prompts. Choose another loss_fn when [rollout_runtime] has_images = true."
-            )
         return self
 
     @property

@@ -10,7 +10,7 @@ import pytest
 
 from loops_cookbook.llm.factory import create_renderer
 from loops_cookbook.sft.data import ChatExample, Row
-from loops_cookbook.sft.sequences import IGNORE_INDEX, Refused, supervise
+from loops_cookbook.sft.sequences import Refused, supervise
 
 from .conftest import DEEPSEEK_V41_MODELS, pinned_tokenizer
 
@@ -206,7 +206,7 @@ def test_a_datum_predicts_each_trained_token_from_everything_before_it(family, m
         for position, (token, trained) in enumerate(
             zip(sequence.ids[1:], sequence.trained[1:], strict=True)
         ):
-            assert targets[position] == (token if trained else IGNORE_INDEX)
+            assert targets[position] == token
             assert weights[position] == float(trained)
 
 
