@@ -18,14 +18,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+import numpy as np
 from baseten.loops.models import (
     Datum,
     EncodedTextChunk,
     ModelInput,
-    ModelInputChunk,
     TensorData,
 )
 
+from loops_cookbook.evidence import PromptChunk
 from loops_cookbook.llm.rendering import (
     Message,
     RenderedConversation,
@@ -74,7 +75,7 @@ class SupervisedSequence:
     """The name of the row this sequence trains, as ``file:line``."""
     _ids: array[int]
     _trained: bytes
-    _chunks: tuple[int | ModelInputChunk, ...]
+    _chunks: tuple[int | PromptChunk, ...]
     """The model input's chunks.
 
     A text chunk that holds the next ``n`` of ``ids`` is stored as ``n``. Any other
@@ -86,16 +87,30 @@ class SupervisedSequence:
         object.__setattr__(self, "row", row)
         object.__setattr__(self, "_ids", _packed(ids))
         object.__setattr__(self, "_trained", bytes(trained))
-        chunks: list[int | ModelInputChunk] = []
+        # datum() builds its targets with np.where, which broadcasts a length-one mask
+        # instead of refusing it. So the lengths are checked here.
+        if len(self._ids) != len(self._trained):
+            raise ValueError(
+                f"ids and trained must have the same length: {len(self._ids)} ids, "
+                f"{len(self._trained)} trained flags"
+            )
+        chunks: list[int | PromptChunk] = []
+        packed = self._array()
         position = 0
         for chunk in model_input.chunks:
             end = position + chunk.length
-            spans_ids = isinstance(chunk, EncodedTextChunk) and chunk.tokens == list(
-                ids[position:end]
+            spans_ids = isinstance(chunk, EncodedTextChunk) and np.array_equal(
+                chunk.tokens, packed[position:end]
             )
             chunks.append(chunk.length if spans_ids else chunk)
             position = end
         object.__setattr__(self, "_chunks", tuple(chunks))
+
+    def _array(self) -> np.ndarray:
+        """Return a read-only view of ``_ids``. Nothing appends to ``_ids``, so the view cannot block it."""
+        view = np.frombuffer(self._ids, self._ids.typecode)
+        view.flags.writeable = False
+        return view
 
     @property
     def length(self) -> int:
@@ -120,11 +135,15 @@ class SupervisedSequence:
     @property
     def model_input(self) -> ModelInput:
         """The sequence as Loops model input, with its text and image chunks."""
-        chunks: list[ModelInputChunk] = []
+        chunks: list[PromptChunk] = []
         position = 0
+        packed = self._array()
         for chunk in self._chunks:
             if isinstance(chunk, int):
-                chunks.append(EncodedTextChunk(tokens=list(self._ids[position : position + chunk])))
+                # A copy, so that the chunk does not keep this sequence's buffer alive. It
+                # keeps its dtype, so the SDK refuses an ID that does not fit uint32.
+                tokens = packed[position : position + chunk].copy()
+                chunks.append(EncodedTextChunk(tokens=tokens))
                 position += chunk
             else:
                 chunks.append(chunk)
@@ -133,13 +152,10 @@ class SupervisedSequence:
 
     def datum(self) -> Datum:
         """Build the Loops datum, in which position ``i`` reads token ``i`` and predicts token ``i + 1``."""
-        ids, trained = self.ids, self.trained
-        length = len(ids) - 1
-        targets = [
-            token if flag else IGNORE_INDEX
-            for token, flag in zip(ids[1:], trained[1:], strict=True)
-        ]
-        weights = [float(flag) for flag in trained[1:]]
+        trained = np.frombuffer(self._trained, np.uint8)[1:] != 0
+        length = len(trained)
+        targets = np.where(trained, self._array()[1:].astype(np.int64), IGNORE_INDEX)
+        weights = trained.astype(np.float32)
         return Datum(
             model_input=_without_last_token(self.model_input),
             loss_fn_inputs={

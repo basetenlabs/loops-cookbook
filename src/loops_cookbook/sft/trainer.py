@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from time import monotonic
 from typing import Protocol
 
+import numpy as np
 from baseten.loops.models import Datum, ForwardBackwardOutput
 
 from loops_cookbook.sft.config import Config
@@ -70,14 +71,15 @@ def score(datums: Sequence[Datum], output: ForwardBackwardOutput) -> Score:
     total, count = 0.0, 0
     for datum, outputs in zip(datums, output.loss_fn_outputs, strict=True):
         weights = datum.loss_fn_inputs["weights"].data
-        logprobs = outputs["logprobs"].data
-        for weight, logprob in zip(weights, logprobs, strict=True):
-            if not weight:
-                continue
-            if logprob is None or not math.isfinite(logprob):
-                raise RuntimeError("Loops returned no finite logprob for a trained position")
-            total -= logprob
-            count += 1
+        # The SDK holds a null logprob as NaN.
+        logprobs = np.asarray(outputs["logprobs"].data, np.float64)
+        if len(logprobs) != len(weights):
+            raise ValueError("Loops returned logprobs of the wrong length for a datum")
+        trained = logprobs[weights != 0]
+        if not np.isfinite(trained).all():
+            raise RuntimeError("Loops returned no finite logprob for a trained position")
+        total -= float(trained.sum())
+        count += len(trained)
     if not count:
         raise ValueError("no trained positions to score")
     return Score(total / count, count)

@@ -8,7 +8,7 @@ from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2 as httpx
 import pytest
 from baseten.loops.models import LoadWeightsResponse, TensorData
 from baseten.loops.training_client import TrainingClient
@@ -438,7 +438,7 @@ async def test_weights_kept_only_as_trainer_state_are_loaded_and_saved_for_a_sam
 
     async def load_state_async(path):
         loaded.append(path)
-        return Future(LoadWeightsResponse(path=path, step=30))
+        return Future(LoadWeightsResponse(step=30))
 
     async def provision(**_):
         return fake_client
