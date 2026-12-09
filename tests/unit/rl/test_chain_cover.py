@@ -1,6 +1,7 @@
 """Chain packing preserves every action's conditioning, independently of labels."""
 
 import random
+from array import array
 from collections import Counter
 from dataclasses import replace
 
@@ -35,8 +36,13 @@ def test_seeded_branches_preserve_actions_conditioning_and_behavior_probabilitie
             )
         rollout = make_rollout("task", "group", "rollout", tuple(samples), reward=1.0)
         rows = build_rows(rollout, 0.5)
+        # The datum stores logprobs as float32, so the expected ones are rounded the same way.
         expected = Counter(
-            (sample.prompt_ids + sample.completion_ids[:offset], token, sample.logprobs[offset])
+            (
+                sample.prompt_ids + sample.completion_ids[:offset],
+                token,
+                array("f", [sample.logprobs[offset]])[0],
+            )
             for sample in samples
             if sample.trainable
             for offset, token in enumerate(sample.completion_ids)
@@ -44,14 +50,16 @@ def test_seeded_branches_preserve_actions_conditioning_and_behavior_probabilitie
         actual = Counter()
         for row in rows:
             inputs = tuple(row.datum.model_input.to_ints())
-            fields = row.datum.loss_fn_inputs
+            fields = {
+                name: tensor.data.tolist() for name, tensor in row.datum.loss_fn_inputs.items()
+            }
             actions = {p for start, stop in row.actions for p in range(start, stop)}
-            for position, target in enumerate(fields["target_tokens"].data):
+            for position, target in enumerate(fields["target_tokens"]):
                 if position in actions:
-                    actual[(inputs[: position + 1], target, fields["logprobs"].data[position])] += 1
-                    assert fields["advantages"].data[position] == 0.5
+                    actual[(inputs[: position + 1], target, fields["logprobs"][position])] += 1
+                    assert fields["advantages"][position] == 0.5
                 else:
-                    assert fields["advantages"].data[position] == 0.0
+                    assert fields["advantages"][position] == 0.0
         assert actual == expected
         assert rollout.minimum_policy_version == min(
             sample.policy_version for sample in samples if sample.trainable

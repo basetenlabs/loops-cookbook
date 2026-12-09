@@ -49,7 +49,8 @@ def carried(row):
 
 
 def column(row, name):
-    return row.datum.loss_fn_inputs[name].data
+    # The SDK holds the values as float32. Rounding to 6 digits gives back the setting.
+    return [round(value, 6) for value in row.datum.loss_fn_inputs[name].data.tolist()]
 
 
 def loops_accepts(datums):

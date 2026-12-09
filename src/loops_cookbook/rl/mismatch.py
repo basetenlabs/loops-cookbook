@@ -13,10 +13,11 @@ two ways, so that each cause can be read on its own:
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
+
+import numpy as np
 
 from loops_cookbook.rl.grpo import TrainingRow
 from loops_cookbook.rl.slices import Sliced, whole
@@ -70,38 +71,36 @@ class MismatchTotals:
     def add(
         self,
         rows: Sequence[TrainingRow],
-        scores: Sequence[Sequence[Sequence[float | None]]],
+        scores: Sequence[Sequence[Any]],
         version: int,
     ) -> None:
         """Add one call's rows.
 
         ``scores`` is ``action_scores`` of the trainer's logprobs, under weights at
-        policy ``version``. A nonfinite or null trainer logprob is counted, not averaged.
+        policy ``version``. Each action's scores may be a list, an array or a tensor.
+        A nonfinite or null trainer logprob is counted, not averaged.
         """
         whole(self.add_in_slices(rows, scores, version))
 
     def add_in_slices(
         self,
         rows: Sequence[TrainingRow],
-        scores: Sequence[Sequence[Sequence[float | None]]],
+        scores: Sequence[Sequence[Any]],
         version: int,
     ) -> Sliced[None]:
         """Run ``add``, pausing after each action, for ``in_slices``."""
         for row, actions in zip(rows, scores, strict=True):
-            sampler = row.datum.loss_fn_inputs["logprobs"].data
+            sampler = row.datum.loss_fn_inputs["logprobs"].data.astype(np.float64)
             for turn, ((start, _), policy, trainer) in enumerate(
                 zip(row.actions, row.policies, actions, strict=True), start=1
             ):
                 # The trainer may leave a position unscored, as null, which SFT scoring
-                # also sees.
-                gaps = [
-                    abs(float(value) - float(sampler[start + i]))
-                    for i, value in enumerate(trainer)
-                    if value is not None
-                ]
-                finite = [gap for gap in gaps if math.isfinite(gap)]
-                self.nonfinite += len(trainer) - len(finite)
-                total = sum(finite)
+                # also sees. The SDK holds a null as NaN, and so does this conversion.
+                values = np.asarray(trainer, np.float64)
+                gaps = np.abs(values - sampler[start : start + len(values)])
+                finite = gaps[np.isfinite(gaps)]
+                self.nonfinite += len(values) - len(finite)
+                total = float(finite.sum())
                 for key in (
                     "all",
                     f"turn_{_turn_bucket(turn)}",
@@ -109,7 +108,7 @@ class MismatchTotals:
                 ):
                     self.sums[key] = self.sums.get(key, 0.0) + total
                     self.tokens[key] = self.tokens.get(key, 0) + len(finite)
-                self.largest = max(self.largest, *finite, 0.0)
+                self.largest = max(self.largest, float(finite.max(initial=0.0)))
                 yield
 
     def merge(self, other: MismatchTotals) -> None:

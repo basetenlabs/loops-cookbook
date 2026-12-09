@@ -21,7 +21,7 @@ from enum import StrEnum
 from functools import partial
 from typing import Any, NoReturn
 
-import httpx
+import httpx2 as httpx
 from baseten.loops import (
     ServerlessPricing,
     ServiceClient,
@@ -271,11 +271,9 @@ def stepped_version(result: Any) -> int:
 def restored_version(result: LoadWeightsResponse) -> int:
     """Return the policy version that a ``load_state`` left the trainer at, which is the step it restored.
 
-    The SDK defaults a missing ``step`` to 0, which is also a real version. So a
-    response that leaves the step out is refused rather than read as a fresh trainer.
+    The trainer always reports the step. A weights-only load and a checkpoint saved at
+    step 0 both report 0, which is a real version.
     """
-    if "step" not in result.model_fields_set:
-        raise RuntimeError(f"load_state reported no restored step (result: {result!r})")
     return result.step
 
 

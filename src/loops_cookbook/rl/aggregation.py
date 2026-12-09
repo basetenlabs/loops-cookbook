@@ -13,13 +13,11 @@ be split for delivery, but must not be mixed with rows from another preparation
 in the same optimizer update.
 """
 
-from array import array
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import compress, repeat
 from math import isfinite
-from operator import mul, ne
 
+import numpy as np
 from baseten.loops.models import Datum, TensorData
 
 from loops_cookbook.rl.config import TrainingSettings
@@ -33,9 +31,9 @@ Check with tests/live/test_trainer_normalization.py before releases.
 """
 
 
-# The per-token passes below are chained builtins (map, compress, count) so they run
-# in C: a batch holds tens of millions of positions, and a generator expression over
-# them costs seconds of the event loop's time.
+# The per-token passes below are NumPy operations on the SDK's own arrays. A batch holds
+# tens of millions of positions, and a Python pass over them costs seconds of the event
+# loop's time.
 
 
 def trainer_averages(training: TrainingSettings) -> bool:
@@ -50,16 +48,13 @@ def active_positions(datum: Datum) -> int:
     targets = datum.loss_fn_inputs["target_tokens"].data
     if len(targets) != len(weights):
         raise ValueError("target_tokens and advantages must be the same length")
-    targeted = list(compress(weights, map(ne, targets, repeat(IGNORE_INDEX))))
-    return len(targeted) - targeted.count(0)
+    return int(np.count_nonzero((targets != IGNORE_INDEX) & (weights != 0)))
 
 
-def _float32(values: Iterable[float]) -> array:
-    try:
-        result = array("f", values)
-    except OverflowError as error:
-        raise ValueError("advantages must be finite in float32") from error
-    if not all(map(isfinite, result)):
+def _float32(values: np.ndarray) -> np.ndarray:
+    with np.errstate(over="ignore"):
+        result = np.asarray(values).astype(np.float32, copy=False)
+    if not np.isfinite(result).all():
         raise ValueError("advantages must be finite in float32")
     return result
 
@@ -162,18 +157,18 @@ def _scale_advantages(datum: Datum, scale: float) -> Datum:
         raise ValueError("loss aggregation requires a finite positive advantage scale")
     original = datum.loss_fn_inputs["advantages"]
     weights = _float32(original.data)
-    scaled = _float32(map(mul, weights, repeat(scale)))
+    # Multiply in float64, then round once to float32, so that each value is the one a
+    # Python float times ``scale`` gives.
+    scaled = _float32(weights.astype(np.float64) * scale)
     # A positive finite scale keeps every zero zero, so the mask changes only where a
     # nonzero weight underflows to zero, and then there are more zeros.
-    if scaled.count(0) != weights.count(0):
+    if np.count_nonzero(scaled) != np.count_nonzero(weights):
         raise ValueError("loss aggregation would change the float32 active-token mask")
     return datum.model_copy(
         update={
             "loss_fn_inputs": {
                 **datum.loss_fn_inputs,
-                "advantages": TensorData(
-                    data=scaled.tolist(), dtype="float32", shape=original.shape
-                ),
+                "advantages": TensorData(data=scaled, dtype="float32", shape=original.shape),
             }
         }
     )

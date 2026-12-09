@@ -12,7 +12,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from typing import NoReturn
 
-import httpx
+import httpx2 as httpx
 from baseten.loops.models import EncodedTextChunk, TensorData
 
 from loops_cookbook.llm.rendering import ParsedReply

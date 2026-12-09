@@ -7,14 +7,23 @@ import tracemalloc
 from dataclasses import fields
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from baseten.loops.models import EncodedTextChunk, ImageChunk, ModelInput
+from pydantic import ValidationError
 from support.builders import make_rollout, make_sample
 from support.fakes import PAD, EchoSampler, FakePrime
 from support.images import lettered_png, png
 from support.leases import direct_llm
 
-from loops_cookbook.evidence import PromptChunks, Sample, TokenBuffers, TokenSpan, TrajectoryError
+from loops_cookbook.evidence import (
+    PromptChunks,
+    Sample,
+    TokenBuffers,
+    TokenSpan,
+    TrajectoryError,
+    token_array,
+)
 from loops_cookbook.llm.prime import PrimeRenderer
 from loops_cookbook.llm.rendering import ParsedReply
 from loops_cookbook.rl.grpo import build_rows
@@ -38,9 +47,9 @@ def test_text_chunks_are_kept_as_lengths_and_built_back_chunk_for_chunk():
     assert repr(chunks) == "PromptChunks(text[4], text[0], text[6])"
     assert chunks.length == 10 and chunks.text_only
     built = chunks.model_input(ids)
-    assert built == model_input and built.model_dump() == model_input.model_dump()
-    assert all(type(token) is int for chunk in built.chunks for token in chunk.tokens)
-    # New lists every time: the caller owns what it is given.
+    assert built == model_input and built.model_dump_json() == model_input.model_dump_json()
+    assert all(chunk.tokens.dtype == "uint32" for chunk in built.chunks)
+    # New arrays every time: the caller owns what it is given.
     assert built.chunks[0].tokens is not chunks.model_input(ids).chunks[0].tokens
     assert chunks.model_input(tuple(ids)) == model_input
 
@@ -57,7 +66,9 @@ def test_images_are_kept_by_reference_and_handed_out_as_copies():
     built = chunks.model_input(ids)
     assert built == model_input
     assert built.chunks[1] is not image and built.chunks[1].data is image.data
-    built.chunks[1].expected_tokens = 7  # changing what was handed out changes nothing kept
+    # The chunks are frozen, so a caller cannot change what is kept through them.
+    with pytest.raises(ValidationError, match="frozen"):
+        built.chunks[1].expected_tokens = 7
     assert chunks.model_input(ids) == model_input
 
 
@@ -322,3 +333,48 @@ async def test_a_re_rendered_conversation_holds_each_prompt_in_a_few_bytes_a_tok
     # and every sample's would be about 11 MB here.
     compact = 4 * len(last.prompt_ids)
     assert held < 3 * compact, f"held {held} bytes for a {compact}-byte compact prompt"
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [
+        [0, 2**32 - 1],
+        np.array([0, 2**32 - 1], np.uint64),
+        np.array([0, 7], np.int8),
+        [],
+    ],
+    ids=["list", "uint64", "int8", "empty"],
+)
+def test_token_ids_in_range_keep_their_values(ids):
+    tokens = token_array(ids)
+    assert tokens.dtype == np.uint32
+    assert tokens.tolist() == list(np.asarray(ids).tolist())
+
+
+@pytest.mark.parametrize(
+    ("ids", "error"),
+    [
+        ([-1], (ValueError, OverflowError)),
+        ([2**32], (ValueError, OverflowError)),
+        (np.array([-1], np.int64), ValueError),
+        (np.array([2**32], np.uint64), ValueError),
+        ([1.5], TypeError),
+        (np.array([2.0]), TypeError),
+    ],
+    ids=["negative", "too large", "negative int64", "too large uint64", "fraction", "float"],
+)
+def test_a_token_id_outside_uint32_is_refused_not_wrapped(ids, error):
+    with pytest.raises(error):
+        token_array(ids)
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [np.array([[1, 2], [3, 4]], np.uint32), [[1, 2], [3, 4]]],
+    ids=["rows", "nested list"],
+)
+def test_token_ids_that_are_not_one_dimensional_are_refused_not_flattened(ids):
+    with pytest.raises(ValueError, match="one-dimensional"):
+        token_array(ids)
+    with pytest.raises(ValueError, match="one-dimensional"):
+        PromptChunks([4]).model_input(ids)

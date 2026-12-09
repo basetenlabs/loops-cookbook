@@ -19,15 +19,15 @@ from operator import index as as_index
 from types import MappingProxyType
 from typing import cast, final, overload
 
+import numpy as np
 from baseten.loops.models import (
     EncodedTextChunk,
-    ImageAssetPointerChunk,
     ImageChunk,
     ModelInput,
 )
 
 type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
-type PromptChunk = EncodedTextChunk | ImageChunk | ImageAssetPointerChunk
+type PromptChunk = EncodedTextChunk | ImageChunk
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
@@ -150,6 +150,9 @@ class TokenSpan(Sequence[int]):
             return self == values
         if len(values) != len(self):
             return False
+        if isinstance(values, np.ndarray):
+            # A chunk's tokens, as the SDK holds them. The view is dropped before return.
+            return bool(np.array_equal(np.frombuffer(self._tokens(), _TOKEN_CODE), values))
         packed = _packed(values)
         if packed is None:
             return self == tuple(values)
@@ -177,6 +180,15 @@ class TokenSpan(Sequence[int]):
     def tolist(self) -> list[int]:
         """Return these tokens as a new list, copied in one step from the buffer."""
         return self._buffer[self._start : self._stop].tolist()
+
+    def numpy(self) -> np.ndarray:
+        """Return these tokens as a new ``uint32`` array, copied in one step from the buffer.
+
+        The copy matters. A view of the buffer would stop it from growing.
+        """
+        return np.frombuffer(self._buffer[self._start : self._stop], _TOKEN_CODE).astype(
+            np.uint32, copy=False
+        )
 
     def __len__(self) -> int:
         return self._stop - self._start
@@ -296,6 +308,15 @@ class Logprobs(Sequence[float]):
         """Return these values as a new list, copied in one step."""
         return self._values.tolist()
 
+    def numpy(self) -> np.ndarray:
+        """Return a read-only ``float64`` view of these values, without a copy.
+
+        The buffer never changes size, so the view cannot block it.
+        """
+        view = np.frombuffer(self._values, np.float64)
+        view.flags.writeable = False
+        return view
+
     def __len__(self) -> int:
         return len(self._values)
 
@@ -373,7 +394,8 @@ class PromptChunks:
     its length alone, and read back from the prompt's ``TokenSpan``. Every text chunk a
     renderer makes is like that. Any other chunk, such as an image with its bytes, is
     kept by reference and never copied. So a sample's prompt costs a few entries on top
-    of the span it already holds, while a ``ModelInput`` holds a Python int per token.
+    of the span it already holds. A ``ModelInput`` holds its own read-only ``uint32``
+    array for each text chunk, which is a second copy of the prompt's tokens.
 
     ``model_input(ids)`` builds the ``ModelInput`` that the chunks were made from, chunk
     for chunk. It is built when a boundary needs one, and it is not kept.
@@ -392,7 +414,7 @@ class PromptChunks:
                 if entry < 0:
                     raise ValueError("a text run cannot be negative")
                 length += entry
-            elif isinstance(entry, (EncodedTextChunk, ImageChunk, ImageAssetPointerChunk)):
+            elif isinstance(entry, (EncodedTextChunk, ImageChunk)):
                 length += entry.length
             else:
                 raise ValueError(f"a prompt chunk cannot be a {type(entry).__name__}")
@@ -434,7 +456,7 @@ class PromptChunks:
         return all(isinstance(entry, (int, EncodedTextChunk)) for entry in self._entries)
 
     def model_input(self, ids: Sequence[int]) -> ModelInput:
-        """Build the ``ModelInput`` that these chunks describe over ``ids``, from new lists and chunks.
+        """Build the ``ModelInput`` that these chunks describe over ``ids``, from new arrays and chunks.
 
         A chunk kept by reference is shallow-copied, so a caller that changes the result
         changes nothing kept. Image bytes are immutable and shared.
@@ -443,13 +465,7 @@ class PromptChunks:
         offset = 0
         for entry in self._entries:
             if isinstance(entry, int):
-                run = ids[offset : offset + entry]
-                if isinstance(run, TokenSpan):
-                    # A span holds only exact nonnegative ints, so there is nothing to
-                    # validate again.
-                    chunks.append(EncodedTextChunk.model_construct(tokens=run.tolist()))
-                else:
-                    chunks.append(EncodedTextChunk(tokens=list(run)))
+                chunks.append(EncodedTextChunk(tokens=token_array(ids[offset : offset + entry])))
                 offset += entry
             else:
                 chunks.append(entry.model_copy())
@@ -487,6 +503,8 @@ def _same_run(ids: Sequence[int], start: int, tokens: Sequence[int]) -> bool:
     run = ids[start:stop]
     if isinstance(run, TokenSpan):
         return run.same_tokens(tokens)
+    if isinstance(tokens, np.ndarray):
+        return bool(np.array_equal(run, tokens))
     return tuple(run) == tuple(tokens)
 
 
@@ -539,6 +557,35 @@ class TokenBuffers:
 def _exact_ints(values: Sequence[object]) -> bool:
     """Return whether every value is exactly an ``int``, and not a ``bool`` or an ``__index__`` object."""
     return set(map(type, values)) <= {int}
+
+
+_UINT32_MAX = np.iinfo(np.uint32).max
+
+
+def token_array(ids: Sequence[int]) -> np.ndarray:
+    """Return ``ids`` as a new ``uint32`` array, which is how the SDK holds token IDs."""
+    if isinstance(ids, TokenSpan):
+        return ids.numpy()
+    values = np.asarray(ids)
+    # A cast keeps a second dimension, and EncodedTextChunk then flattens its rows.
+    if values.ndim != 1:
+        raise ValueError(f"token IDs must be one-dimensional, not {values.ndim}-dimensional")
+    if not values.size:
+        return np.empty(0, np.uint32)
+    # A cast to uint32 drops a fraction and wraps an integer out of range, both without
+    # an error. So the type and the range are checked first.
+    if values.dtype.kind not in "iu":
+        raise TypeError(f"token IDs must be integers, not {values.dtype}")
+    if values.min() < 0 or values.max() > _UINT32_MAX:
+        raise ValueError("token IDs must be from 0 to 2**32 - 1")
+    return values.astype(np.uint32)
+
+
+def logprob_array(values: Sequence[float]) -> np.ndarray:
+    """Return ``values`` as a ``float64`` array, without a copy when they are ``Logprobs``."""
+    if isinstance(values, Logprobs):
+        return values.numpy()
+    return np.array(values, np.float64)
 
 
 def _packed(ids: Sequence[int]) -> array[int] | None:
@@ -704,9 +751,9 @@ class Sample:
         """Build the prompt as the Loops SDK takes it, as text and image chunks.
 
         The prompt is built from ``prompt_ids`` and ``prompt_chunks`` on every read and
-        never kept, because a ``ModelInput`` holds a Python int per token. Read it at the
-        boundary that needs it, such as a training row or a run record, and do not hold
-        it.
+        never kept, because a ``ModelInput`` holds a second copy of the prompt's tokens,
+        as a read-only ``uint32`` array for each text chunk. Read it at the boundary that
+        needs it, such as a training row or a run record, and do not hold it.
         """
         return self.prompt_chunks.model_input(self.prompt_ids)
 

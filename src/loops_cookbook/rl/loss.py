@@ -24,6 +24,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
+import numpy as np
 from baseten.loops.models import Datum, TensorData
 from baseten.loops.training_client import TrainingClient
 
@@ -58,13 +59,13 @@ def load_custom_loss(training: TrainingSettings) -> LossFn | None:
 
 async def forward_backward_custom(
     client: TrainingClient, rows: list[TrainingRow], fn: LossFn
-) -> tuple[float, dict[str, float], list[list[list[float]]]]:
+) -> tuple[float, dict[str, float], list[list[np.ndarray]]]:
     """Accumulate ``fn``'s gradients on the trainer.
 
     Returns ``fn``'s own loss value and metrics, and the trainer's logprobs on each
     row's actions, as ``action_scores`` slices them.
     """
-    seen: list[tuple[float, dict[str, float], list[list[list[float]]]]] = []
+    seen: list[tuple[float, dict[str, float], list[list[np.ndarray]]]] = []
     scored = [scored_datum(row) for row in rows]
     # The SDK's custom path takes only target_tokens in loss_fn_inputs, but fn sees
     # every input.
@@ -78,8 +79,10 @@ async def forward_backward_custom(
     def call(_: list[Datum], logprobs: list[Any]) -> tuple[Any, dict[str, float]]:
         # Keep only the action positions, for the mismatch gauges. They are taken
         # before fn runs, so an answer that doesn't fit the rows changes nothing.
+        # On CPU, numpy() shares the tensor's storage. The copy keeps the scores safe
+        # from an in-place change by fn, and frees the rest of the datum's tensor.
         scores = [
-            [action.detach().tolist() for action in actions]
+            [action.detach().cpu().numpy().copy() for action in actions]
             for actions in action_scores(rows, logprobs)
         ]
         value, metrics = fn(scored, logprobs)
@@ -97,9 +100,9 @@ def scored_datum(row: TrainingRow) -> Datum:
     """Return the row's datum with its ``actions`` mask added to the loss inputs."""
     inputs = row.datum.loss_fn_inputs
     length = len(inputs["target_tokens"].data)
-    actions = [0.0] * length
+    actions = np.zeros(length, np.float32)
     for start, stop in row.actions:
-        actions[start:stop] = [1.0] * (stop - start)
+        actions[start:stop] = 1.0
     return row.datum.model_copy(
         update={
             "loss_fn_inputs": {

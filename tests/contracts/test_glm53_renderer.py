@@ -1,6 +1,7 @@
 """GLM-5.3 renderer extension: HF template parity and sampled-token continuation."""
 
 import random
+from array import array
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -505,7 +506,7 @@ async def test_tito_packing_and_context_edit(glm_tokenizer, monkeypatch):
     for sample in backend.captured():
         matching = []
         for row in rows:
-            targets = row.datum.loss_fn_inputs["target_tokens"].data
+            targets = row.datum.loss_fn_inputs["target_tokens"].data.tolist()
             sequence = row.datum.model_input.to_ints() + [targets[-1]]
             expected = list(sample.prompt_ids + sample.completion_ids)
             start = len(sample.prompt_ids) - 1
@@ -513,7 +514,9 @@ async def test_tito_packing_and_context_edit(glm_tokenizer, monkeypatch):
             if sequence[: len(expected)] == expected and (start, end) in row.actions:
                 matching.append(row)
                 assert targets[start:end] == list(sample.completion_ids)
-                assert row.datum.loss_fn_inputs["logprobs"].data[start:end] == list(sample.logprobs)
+                assert row.datum.loss_fn_inputs["logprobs"].data[start:end].tolist() == list(
+                    array("f", sample.logprobs)
+                )
         assert len(matching) == 1
 
 
@@ -593,12 +596,14 @@ async def test_long_token_capture_survives_context_changes(glm_tokenizer, clear)
         start = len(sample.prompt_ids) - 1
         end = start + len(sample.completion_ids)
         for row in rows:
-            targets = row.datum.loss_fn_inputs["target_tokens"].data
+            targets = row.datum.loss_fn_inputs["target_tokens"].data.tolist()
             sequence = row.datum.model_input.to_ints() + [targets[-1]]
             if sequence[: len(expected)] == expected and (start, end) in row.actions:
                 assert targets[start:end] == list(sample.completion_ids)
                 assert all(row.datum.loss_fn_inputs["advantages"].data[start:end])
-                assert row.datum.loss_fn_inputs["logprobs"].data[start:end] == list(sample.logprobs)
+                assert row.datum.loss_fn_inputs["logprobs"].data[start:end].tolist() == list(
+                    array("f", sample.logprobs)
+                )
                 hits += 1
         assert hits == 1
 

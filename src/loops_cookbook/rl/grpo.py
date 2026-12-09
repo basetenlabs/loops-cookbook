@@ -17,10 +17,17 @@ from dataclasses import dataclass
 from math import isfinite
 from statistics import fmean
 
+import numpy as np
 from baseten.loops import PromptProvenanceSpan, SampledProvenanceSpan
 from baseten.loops.models import Datum, EncodedTextChunk, TensorData
 
-from loops_cookbook.evidence import Rollout, Sample, TrajectoryError
+from loops_cookbook.evidence import (
+    Rollout,
+    Sample,
+    TrajectoryError,
+    logprob_array,
+    token_array,
+)
 from loops_cookbook.rl.slices import Sliced, whole
 
 IGNORE_INDEX = -100
@@ -138,6 +145,9 @@ def build_rows_in_slices(
     """
     if not isfinite(advantage):
         raise TrajectoryError("advantage must be finite")
+    with np.errstate(over="ignore"):
+        if not np.isfinite(np.float32(advantage)):
+            raise TrajectoryError("advantage must be finite in float32")
     parts = trajectory.chains if chains is None else chains
     if not parts:
         raise TrajectoryError(f"rollout {trajectory.identity.rollout_id} has no samples")
@@ -157,27 +167,30 @@ def _row(chain: Sequence[Sample], advantage: float) -> TrainingRow:
     # The final sampled token is a target, never an input. Images live only in the
     # prompt, so trimming a completion token never cuts a chunk.
     length = len(last.prompt_ids) + len(last.completion_ids) - 1
-    # The row is built from the compact evidence for this row alone, which is its own
-    # lists and chunks.
+    # The row is built from the compact evidence for this row alone, as the arrays that
+    # the SDK holds. No per-token Python list is made.
     prompt = last.prompt_input
     model_input = prompt
     if len(last.completion_ids) > 1:
-        model_input = model_input.append(EncodedTextChunk(tokens=list(last.completion_ids[:-1])))
-    # This is the next token at every position. An image position has none.
-    sequence = [
-        token
-        for chunk in prompt.chunks
-        for token in (
-            chunk.tokens if isinstance(chunk, EncodedTextChunk) else [IGNORE_INDEX] * chunk.length
+        model_input = model_input.append(
+            EncodedTextChunk(tokens=token_array(last.completion_ids[:-1]))
         )
-    ]
-    sequence.extend(last.completion_ids)
+    # This is the next token at every position. An image position has none.
+    sequence = np.empty(length + 1, np.int64)
+    position = 0
+    for chunk in prompt.chunks:
+        stop = position + chunk.length
+        sequence[position:stop] = (
+            chunk.tokens if isinstance(chunk, EncodedTextChunk) else IGNORE_INDEX
+        )
+        position = stop
+    sequence[position:] = token_array(last.completion_ids)
     targets = sequence[1:]
-    weights = [0.0] * length
-    logprobs = [0.0] * length
+    weights = np.zeros(length, np.float32)
+    logprobs = np.zeros(length, np.float32)
     # A sampling input is built only once a generation needs it, so a chain sampled at
     # temperature 1 with no cut-off costs nothing extra.
-    sampling: dict[str, list[float]] = {}
+    sampling: dict[str, np.ndarray] = {}
     actions = []
     policies = []
     # Write each generation's positions a slice at a time, not a token at a time. A
@@ -190,15 +203,15 @@ def _row(chain: Sequence[Sample], advantage: float) -> TrainingRow:
         if stop > length:
             raise TrajectoryError("a chain's generations must be prefixes of its last")
         # An action's target is what it sampled, whatever chunk the last prompt holds there.
-        targets[start:stop] = sample.completion_ids
-        weights[start:stop] = [advantage] * (stop - start)
-        logprobs[start:stop] = sample.logprobs
+        targets[start:stop] = token_array(sample.completion_ids)
+        weights[start:stop] = advantage
+        logprobs[start:stop] = logprob_array(sample.logprobs)
         for name, value in SamplingInputs.of(sample).loss_inputs().items():
             if value != NEUTRAL_LOSS_INPUTS[name]:
                 column = sampling.get(name)
                 if column is None:
-                    column = sampling[name] = [NEUTRAL_LOSS_INPUTS[name]] * length
-                column[start:stop] = [value] * (stop - start)
+                    column = sampling[name] = np.full(length, NEUTRAL_LOSS_INPUTS[name], np.float32)
+                column[start:stop] = value
         actions.append((start, stop))
         policies.append(sample.policy_version)
     datum = Datum(
@@ -364,7 +377,7 @@ def normalize_sampling_inputs_in_slices(
         if enabled:
             for name in names:
                 if name not in inputs:
-                    neutral = [NEUTRAL_LOSS_INPUTS[name]] * length
+                    neutral = np.full(length, NEUTRAL_LOSS_INPUTS[name], np.float32)
                     update[name] = TensorData(data=neutral, dtype="float32", shape=[length])
                 else:
                     update[name] = inputs[name]
