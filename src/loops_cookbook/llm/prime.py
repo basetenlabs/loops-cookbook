@@ -44,6 +44,7 @@ POOLED_WITHOUT_IMAGES = frozenset(
         "loops_cookbook.llm.renderer_extensions.qwen35.Qwen35CompatibilityRenderer",
         "loops_cookbook.llm.renderer_extensions.qwen36.Qwen36ArgumentsRenderer",
         "loops_cookbook.llm.renderer_extensions.qwen36.Qwen38ArgumentsRenderer",
+        "loops_cookbook.llm.renderer_extensions.qwen4.Qwen4ArgumentsRenderer",
     }
 )
 
@@ -214,6 +215,10 @@ class PrimeRenderer:
             # and its Nemotron 3.5 renderer then declines every bridge.
             if previous_count:
                 options["previous_multi_modal_data"] = _slim_multimodal(previous_prompt_input)
+        if getattr(self._renderer, "supports_previous_tool_call_ids", False):
+            call_ids = _previous_tool_call_ids(previous_messages)
+            if call_ids is not None:
+                options["previous_tool_call_ids"] = call_ids
         previous_input = previous_prompt_input or ModelInput.from_ints(list(prompt_ids))
         # Prime takes lists, so this call is the one place the bridge expands the prefix.
         result = _call(
@@ -430,3 +435,23 @@ def _slim_multimodal(previous_prompt_input: ModelInput):
         mm_placeholders={"image": [PlaceholderRange(offset=o, length=n) for o, n in spans]},
         mm_items={"image": [{} for _ in spans]},
     )
+
+
+def _previous_tool_call_ids(previous_messages: Sequence[Message]) -> list[str] | None:
+    """Return the IDs of the calls in the last assistant message, in order.
+
+    A renderer that sorts tool results by call ID needs them to bridge several results.
+    The result is ``None`` when the last message isn't an assistant turn with calls, or
+    when any call has no ID. The renderer then bridges only what it can order without
+    them.
+    """
+    if not previous_messages:
+        return None
+    last = previous_messages[-1]
+    if last.get("role") != "assistant":
+        return None
+    calls = last.get("tool_calls") or []
+    ids = [call.get("id") for call in calls if isinstance(call, dict)]
+    if not ids or len(ids) != len(calls) or not all(isinstance(i, str) and i for i in ids):
+        return None
+    return ids

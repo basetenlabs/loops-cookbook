@@ -195,7 +195,7 @@ counts against the trainer's own cases.
 Prime's parsers strip every argument value before they type it. File text loses its
 indentation and final newline, while the call still reports `ok`. Prime's parsers also
 mark a call `invalid_json` when a value is not the JSON its schema asks for, or when an
-untyped value is not JSON. The GLM-5.3, Qwen3.6, Qwen3.8, Nemotron and opt-in Qwen3.5
+untyped value is not JSON. The GLM-5.3, Qwen3.6, Qwen3.8, Qwen4, Nemotron and opt-in Qwen3.5
 extensions read each argument back as the chat template wrote it instead.
 
 Every template writes a string as it is. GLM-5.3, Qwen3.6 and Qwen3.8 write any other
@@ -232,6 +232,30 @@ that Loops serves, so a config needs only the model.
 `tests/contracts/test_tool_argument_round_trip.py` pins both tokenizers. The image and
 text contract tests that run on them check the rendering, which the extension leaves
 unchanged.
+
+## Qwen4 (`qwen4.py`)
+
+Qwen4 ships no Jinja chat template. Its `apply_chat_template` runs `encoding_qwen4.py`
+from the model's repository, as Kimi K3.1 Pro's does. Prime's Qwen4 renderer writes
+the same tokens, including images, so the extension subclasses it and changes only how
+a call's arguments are parsed. The encoder writes a string argument as it is and any
+other value as JSON, so the extension reads arguments as the Qwen3.6 extension does.
+
+The tokenizer runs code from the repository, and Prime pins the reviewed commit in its
+`TRUSTED_REVISIONS`. `load_tokenizer` in `llm/factory.py` loads every repo that Prime
+pins through Prime's own loader. Qwen4 needs that loader for two reasons. The
+cookbook's transformers can't build Qwen4's model config. The tokenizer code also
+names `xgrammar`, which only SGLang uses and the cookbook doesn't install. To move to a
+new commit, move to the Prime release that pins it, and run the contract tests.
+
+Qwen4 orders the results in a tool message by the IDs of the calls that the previous
+assistant turn made. Prime's bridge declines several new tool results unless it gets
+those IDs. `PrimeRenderer.bridge` passes them, from the previous assistant message, to
+every Prime renderer that sets `supports_previous_tool_call_ids`.
+
+`tests/contracts/test_tool_argument_round_trip.py` renders random arguments through the
+pinned encoder and parses them back. `tests/contracts/test_render_pool.py` checks that
+the renderer keeps no state without images, which `POOLED_WITHOUT_IMAGES` relies on.
 
 ## Qwen3.5 tool-call parsing (`qwen35.py`)
 

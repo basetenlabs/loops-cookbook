@@ -35,7 +35,7 @@ dependencies = [
     "transformers>=5.16,<5.20",
     # Bounded: llm/renderer_extensions and llm/images.py import Prime's private names,
     # which any release can change; widen once tests/contracts pass on the next release.
-    "renderers[transformers,multimodal]>=0.2.0,<0.2.1",
+    "renderers[transformers,multimodal]>=0.3.1,<0.3.2",
     # Floors past security advisories: the OpenAI gateway serves on aiohttp.web, and
     # llm/images.py and llm/client.py decode images with Pillow.
     "aiohttp>=3.14.4",

@@ -21,7 +21,7 @@ renderer. For any other model, Prime selects a renderer from the tokenizer's nam
 
 Qwen3.5 gets Prime's renderer, which matches its template.
 `tests/contracts/test_qwen_renderer.py` checks its prompts, and the image tests check
-its images. Qwen3.6, Qwen3.8, GLM-5.3, GLM-5.3-Flash, DeepSeek-V4.1-Flash and
+its images. Qwen3.6, Qwen3.8, Qwen4, GLM-5.3, GLM-5.3-Flash, DeepSeek-V4.1-Flash and
 DeepSeek-V4.1-Flash-1017 get the cookbook's renderer.
 
 The cookbook ships its own renderer for the models in this table. Each one is tested
@@ -37,6 +37,7 @@ against the model's own chat template.
 | Nemotron 3 Ultra (BF16, FP8, NVFP4) | `loops_cookbook.llm.renderer_extensions.nemotron:ultra` | It renders as Prime does. Under `medium_effort`, it also extends a conversation turn by turn, where Prime renders every turn again. It reads tool arguments as the template wrote them. |
 | Qwen3.6-27B, Qwen3.6-35B-A3B | `loops_cookbook.llm.renderer_extensions.qwen36:qwen36` | It renders as Prime does. It also reads tool arguments as the template wrote them. |
 | Qwen3.8-27B | `loops_cookbook.llm.renderer_extensions.qwen36:qwen38` | It renders as Prime does. It also reads tool arguments as the template wrote them. |
+| Qwen4-35B-A3B | `loops_cookbook.llm.renderer_extensions.qwen4:qwen4` | Qwen4 has no chat template. Its prompts come from Python in the model's repository, and Prime's renderer writes the same tokens, images included. The cookbook's renderer renders as Prime does. It also reads tool arguments as the model wrote them. |
 | DeepSeek-V4.1-Flash | `loops_cookbook.llm.renderer_extensions.deepseek_v41:v41` | Prime has a renderer for DeepSeek-V4 only. V4.1 changed the tool-call tags, the start of the prompt and the reasoning effort, and it takes images. The cookbook's renderer writes the chat template's tokens, with images expanded as the trainer counts them. It also reads tool arguments as the template wrote them. It refuses a system message after the first one, and tool-call arguments given as a JSON string. |
 | DeepSeek-V4.1-Flash-1017 | `loops_cookbook.llm.renderer_extensions.deepseek_v41:v41_1017` | It renders as the DeepSeek-V4.1-Flash renderer does, with the 1017 template's rules. That template doesn't start a turn at a message that holds only tool results, so it keeps the reasoning of an agent's tool calls in the prompt. |
 
