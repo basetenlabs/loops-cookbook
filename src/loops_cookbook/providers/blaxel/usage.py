@@ -46,16 +46,17 @@ async def attach(
     installed, and the caller closes it with ``close_clients``.
     """
     sandbox: SandboxInstance | None = None
+    deadline = asyncio.timeout(timeout_seconds)
     try:
-        async with asyncio.timeout(timeout_seconds):
+        async with deadline:
             while True:
                 sandbox = await SandboxInstance.get(resource.name)
                 configure_clients(sandbox)
                 status = sandbox.status
                 if deployed(status):
                     break
-                read, sandbox = sandbox, None
-                await close_clients(read)
+                await close_clients(sandbox)
+                sandbox = None
                 if status in DEAD:
                     raise ProvisioningFailure(
                         f"Blaxel sandbox {resource.name} entered {status}",
@@ -63,10 +64,16 @@ async def attach(
                         resource,
                     )
                 await sleep(POLL_SECONDS)
-    except BaseException:
+    except BaseException as error:
         # A client read just before the deadline still needs closing.
         if sandbox is not None:
             await close_clients(sandbox)
+        if isinstance(error, TimeoutError) and deadline.expired():
+            raise ProvisioningFailure(
+                f"Blaxel could not attach to sandbox {resource.name} within {timeout_seconds:g}s",
+                CreationDisposition.DEFINITELY_CREATED,
+                resource,
+            ) from error
         raise
     observed = sandbox.metadata.to_dict()
     labels = observed.get("labels") or {}
