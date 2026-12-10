@@ -208,7 +208,10 @@ async def test_actual_qwen_reasoning_strip_preserves_original_training_evidence(
     assert len(rows) == 2
     assert sum(row.trained_positions for row in rows) == 2 * len(completion)
     assert all(row.routed for row in rows)
-    assert rows[1].datum.loss_fn_inputs["target_tokens"].data == sampler.prompts[1][1:] + completion
+    assert (
+        rows[1].datum.loss_fn_inputs["target_tokens"].data.tolist()
+        == sampler.prompts[1][1:] + completion
+    )
     start = len(sampler.prompts[1]) - 1
     assert rows[1].actions == ((start, start + len(completion)),)
 

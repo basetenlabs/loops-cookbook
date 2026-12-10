@@ -122,9 +122,9 @@ async def test_tool_feedback_then_recovery_keeps_exact_tokens(tokenizer, key):
     assert len(samples[0].completion_ids) == len(samples[0].logprobs)
     rows = build_rows(make_rollout("t", "g", "r", samples, reward=1), 1)
     assert sum(row.trained_positions for row in rows) == sum(map(len, scripted))
-    assert rows[-1].datum.loss_fn_inputs["target_tokens"].data[-len(scripted[-1]) :] == list(
-        scripted[-1]
-    )
+    assert rows[-1].datum.loss_fn_inputs["target_tokens"].data[
+        -len(scripted[-1]) :
+    ].tolist() == list(scripted[-1])
 
 
 def test_multiple_calls_and_unrepresentable_call_are_not_silently_dropped(tokenizer):

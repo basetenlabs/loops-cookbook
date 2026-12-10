@@ -48,8 +48,8 @@ def test_a_tokens_row_trains_exactly_its_weights_with_no_renderer():
     (sequence,) = supervise(row(example), None, max_seq_len=64).sequences
     datum = sequence.datum()
     assert datum.model_input.to_ints() == [7, 8, 9]
-    assert datum.loss_fn_inputs["target_tokens"].data == [8, IGNORE_INDEX, 10]
-    assert datum.loss_fn_inputs["weights"].data == [1.0, 0.0, 1.0]
+    assert datum.loss_fn_inputs["target_tokens"].data.tolist() == [8, IGNORE_INDEX, 10]
+    assert datum.loss_fn_inputs["weights"].data.tolist() == [1.0, 0.0, 1.0]
 
 
 @pytest.mark.parametrize(
@@ -136,21 +136,38 @@ def with_input(sequence, model_input):
 @pytest.mark.parametrize(
     "chunks",
     [
-        [EncodedTextChunk(tokens=[1, 2]), EncodedTextChunk(tokens=[3, 2**40, 5])],
+        [EncodedTextChunk(tokens=[1, 2]), EncodedTextChunk(tokens=[3, 2**31, 5])],
         [ImageChunk(data=b"one", format="png", expected_tokens=2), EncodedTextChunk(tokens=[3])],
         # Text that is not the ids at its positions is kept as it is.
-        [EncodedTextChunk(tokens=[9, 9]), EncodedTextChunk(tokens=[3, 2**40, 5])],
+        [EncodedTextChunk(tokens=[9, 9]), EncodedTextChunk(tokens=[3, 2**31, 5])],
     ],
     ids=["text", "image", "text other than the ids"],
 )
 def test_a_sequence_gives_back_exactly_what_it_was_given(chunks):
-    ids, trained = (1, 2, 3, 2**40, 5), (False, False, True, False, True)
+    ids, trained = (1, 2, 3, 2**31, 5), (False, False, True, False, True)
     model_input = ModelInput(chunks=chunks)
     sequence = SupervisedSequence("train.jsonl:1", ids, model_input, trained)
     for kept in (sequence, pickle.loads(pickle.dumps(sequence))):
         assert (kept.ids, kept.trained, kept.length, kept.trained_tokens) == (ids, trained, 5, 2)
         assert kept.model_input.model_dump_json() == model_input.model_dump_json()
         assert kept == sequence
+
+
+@pytest.mark.parametrize(
+    ("ids", "trained"),
+    [
+        ((1, 2), (False, True, False)),
+        ((1, 2, 3), (False, True)),
+        ((1, 2), (True,)),
+        ((1, 2), ()),
+        ((), (True,)),
+    ],
+    ids=["longer flags", "shorter flags", "one flag", "no flags", "no ids"],
+)
+def test_a_sequence_refuses_ids_and_flags_of_different_lengths(ids, trained):
+    model_input = ModelInput(chunks=[EncodedTextChunk(tokens=list(ids))] if ids else [])
+    with pytest.raises(ValueError, match="same length"):
+        SupervisedSequence("train.jsonl:1", ids, model_input, trained)
 
 
 def test_the_digest_tells_apart_a_held_out_row_moved_into_training():

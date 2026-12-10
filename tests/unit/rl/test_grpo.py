@@ -32,7 +32,7 @@ def sample(identity, prompt, completion, version=1, conversation="main", recorde
 
 
 def targets(row):
-    return row.datum.loss_fn_inputs["target_tokens"].data
+    return row.datum.loss_fn_inputs["target_tokens"].data.tolist()
 
 
 def resolve(spans, samples):
@@ -51,13 +51,11 @@ def assert_provenance_names_the_row(row, chain):
     """The trainer's checks, made here: both lists tile their field, and every span
     names exactly the tokens at its positions."""
     datum = row.datum
-    shape = datum.loss_fn_inputs["target_tokens"].shape
     validate_provenance(
         datum.model_input_spans,
         datum.loss_fn_input_spans,
         datum.model_input.length,
-        shape,
-        len(targets(row)),
+        datum.loss_fn_inputs["target_tokens"],
     )
     assert resolve(datum.model_input_spans, chain) == datum.model_input.to_ints()
     assert resolve(datum.loss_fn_input_spans, chain) == targets(row)
@@ -94,7 +92,7 @@ def test_auxiliary_samples_keep_context_without_actions_or_freshness_weight():
     (row,) = build_rows(rollout, 1)
     assert targets(row) == [2, 3, 4]
     assert row.actions == ((2, 3),)
-    assert row.datum.loss_fn_inputs["advantages"].data == [0.0, 0.0, 1.0]
+    assert row.datum.loss_fn_inputs["advantages"].data.tolist() == [0.0, 0.0, 1.0]
     assert rollout.minimum_policy_version == 3
     assert rollout.internal_delta == 0
 
@@ -428,9 +426,12 @@ def test_score_centering_gives_every_sampled_target_its_sampler_logprob():
     but only the actions keep an advantage."""
     before, row = score_centered_row(kl_weights=False)
     inputs = row.datum.loss_fn_inputs
-    assert inputs["logprobs"].data == [-0.5, -0.5, 0.0, -0.5, -0.5]
-    assert inputs["advantages"].data == before.datum.loss_fn_inputs["advantages"].data
-    assert inputs["advantages"].data == [0.0, 0.0, 0.0, 0.5, 0.5]
+    assert inputs["logprobs"].data.tolist() == [-0.5, -0.5, 0.0, -0.5, -0.5]
+    assert (
+        inputs["advantages"].data.tolist()
+        == before.datum.loss_fn_inputs["advantages"].data.tolist()
+    )
+    assert inputs["advantages"].data.tolist() == [0.0, 0.0, 0.0, 0.5, 0.5]
     assert "kl_weights" not in inputs
     assert row.actions == before.actions and row.routed
 
@@ -438,7 +439,7 @@ def test_score_centering_gives_every_sampled_target_its_sampler_logprob():
 def test_a_kl_penalty_weighs_each_action_once_and_nothing_else():
     _, row = score_centered_row(kl_weights=True)
     weights = row.datum.loss_fn_inputs["kl_weights"]
-    assert weights.data == [0.0, 0.0, 0.0, 1.0, 1.0]
+    assert weights.data.tolist() == [0.0, 0.0, 0.0, 1.0, 1.0]
     assert weights.shape == row.datum.loss_fn_inputs["target_tokens"].shape
 
 
@@ -467,10 +468,10 @@ def test_score_centering_inputs_and_sampling_inputs_keep_each_other():
         [with_score_centering_inputs(row, chain, kl_weights=True), *other]
     )
     inputs = rows[0].datum.loss_fn_inputs
-    assert inputs["logprobs"].data == [-0.5, -0.5, 0.0, -0.5, -0.5]
-    assert inputs["kl_weights"].data == [0.0, 0.0, 0.0, 1.0, 1.0]
-    assert inputs["temperatures"].data == pytest.approx([1.0, 1.0, 1.0, 0.7, 0.7])
-    assert inputs["top_k"].data == [0.0, 0.0, 0.0, 20.0, 20.0]
+    assert inputs["logprobs"].data.tolist() == [-0.5, -0.5, 0.0, -0.5, -0.5]
+    assert inputs["kl_weights"].data.tolist() == [0.0, 0.0, 0.0, 1.0, 1.0]
+    assert inputs["temperatures"].data.tolist() == pytest.approx([1.0, 1.0, 1.0, 0.7, 0.7])
+    assert inputs["top_k"].data.tolist() == [0.0, 0.0, 0.0, 20.0, 20.0]
     # Every row carries the same sampling inputs, neutral where nothing set them.
     assert {"temperatures", "top_k"} <= rows[1].datum.loss_fn_inputs.keys()
     assert all(r.routed for r in rows)

@@ -317,26 +317,28 @@ CASES = {
 GOLDEN = {
     "chat": (
         "0defed13f17eff15a8cd253fc458e0c03226f165d5e0fdd9ab0d096623ad09f6",
-        "f2bbcc5bc6d243dd96b96cc0a1ed8b8a861a164fbbc5824083605b2283ae1879",
+        "64401d6f550bc3be195ef6347cb2da242e39496c68aa0a51026901c839d0c38b",
     ),
     "per turn": (
         "6356ffed982d8b5d71a882102e725a8a1cf68b63863af27cd9b3a88e606189da",
-        "339341d32956377b94b26b6f980de5e98f27e09f2a9c0e1b884061f0a839ed08",
+        "20915578c17bc193eba1cf57411dddaf52ae0c5d513d71a27a84db2e0293cb01",
     ),
     "images": (
         "dc38c7d3d8249a4ad782f8626a6d575d7acd2b11124dd2f8172d6a9723c17674",
-        "5a184cd0eed649b87348b9027ba5b798620487038e89ee53e19ac886ccb8c77e",
+        "02d5b309d0c5d448ae7880e453c158b37dbde347c2ea4d07ce173bdeaf86d435",
     ),
     "tokens": (
         "4357d9e9148a0bcd6507f2403bc8cc2f11cca7530c57c36853df3cd44c5bddf3",
-        "a516441dc274bc441b7eea08fb875628a9a77e27a8c914b665e40092f4fff11a",
+        "4c4d3669ecb54f420bd8ff1b9243c534c81885bde22223813fecba69e1fd89dc",
     ),
 }
 """Each case's data digest, and a hash of its data.json and every datum the trainer is
 sent, recorded before sequences were held compactly (#104). Runs resume from manifests
 holding the digest, so the same data must keep it however sequences are held. The datum
 hashes were re-recorded for baseten-loops 0.33, whose ``Datum`` swaps
-``routed_experts_ref`` for the two provenance span fields: the data digests are unchanged."""
+``routed_experts_ref`` for the two provenance span fields: the data digests are unchanged.
+They were re-recorded again for the wire types package, whose ``Datum`` JSON also
+prints ``"routed_experts_ref":null``. With that key removed, the old hashes still match."""
 
 
 @pytest.mark.parametrize("case", CASES)
