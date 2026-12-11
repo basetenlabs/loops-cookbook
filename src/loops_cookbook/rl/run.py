@@ -523,7 +523,7 @@ class ScoredBatch:
     advantages: list[float]
     versions: list[int]
     forked_rollouts: int  # Rollouts whose generations form more than one chain.
-    # Rows that score-centered REINFORCE dropped, because the sampler didn't record one
+    # Rows that a score-centered loss dropped, because the sampler didn't record one
     # of their generations. It is None for every other loss.
     unscored_datums: int | None = None
 
@@ -532,7 +532,7 @@ def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[Scor
     """Derive all training rows, pausing after each row.
 
     It runs only after freshness selection, which keeps or drops whole rollouts. With
-    score-centered REINFORCE, it drops each row that has a generation the sampler didn't
+    a score-centered loss, it drops each row that has a generation the sampler didn't
     record, because the trainer would refuse the whole batch for it.
     """
     score_centered = training is not None and training.score_centered
@@ -581,7 +581,7 @@ def _warn_unscored(rollout_id: str, chain) -> None:
     missing = [sample.sample_id for sample in chain if sample.sequence_id is None]
     logger.warning(
         "Rollout %s: dropped a training row, because the sampler returned no record "
-        "(sequence_id) of generation(s) %s. score_centered_reinforce reads the record of "
+        "(sequence_id) of generation(s) %s. A score-centered loss reads the record of "
         "every generation in a row, and the trainer refuses the whole batch for a row "
         "without one. score_centering/unscored_datums counts these rows.",
         rollout_id,
@@ -608,7 +608,7 @@ class PreparedBatch:
     routed_datums: int  # Rows that name their samples' records, for replay.
     unrecorded_datums: int  # Rows with a generation the sampler didn't record.
     rollout_gauges: dict[str, float]
-    # Rows that score-centered REINFORCE dropped. It is None for every other loss.
+    # Rows that a score-centered loss dropped. It is None for every other loss.
     unscored_datums: int | None = None
 
     def trained(self) -> PreparedBatch:

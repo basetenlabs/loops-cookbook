@@ -610,6 +610,8 @@ action token contributes to the optimizer update.
   | `dro` | `beta` (0.05) is the weight of the `log_ratio²` penalty. |
   | `dppo` | `dppo_mask_high` (0.2), `dppo_mask_low` (0.2), `adv_tau` (1.0) and `kl_tau` (0.001). |
   | `score_centered_reinforce` | `kl_coeff` (0) is the weight of a KL penalty. `kl_estimator` ("k1") is the only estimator Loops supports. |
+  | `score_centered_cispo` | The `score_centered_reinforce` keys, plus `clip_low_threshold` (0.8) and `clip_high_threshold` (1.2), which clip each token's weight. |
+  | `score_centered_gspo` | The `score_centered_reinforce` keys, plus `longest_response_tokens` (required), `clip_low_threshold` (0.9997), `clip_high_threshold` (1.0004), `dual_clip_threshold` (3) and `widen` (1). |
 
   `loops check` holds each key to the bounds that the Loops trainer applies. It also
   refuses a key that the loss doesn't take, which the trainer would otherwise ignore.
@@ -618,6 +620,12 @@ action token contributes to the optimizer update.
 - `score_centered_reinforce` is Loops' score-centered REINFORCE loss. It reads what the
   sampler captured for every generation, which `[training.score_centering]` sets.
   [Score-centered REINFORCE](#score-centered-reinforce) explains it.
+  `score_centered_cispo` adds CISPO's clipped weight to it; with
+  `clip_low_threshold = 0` and `clip_high_threshold = 2` it is TIS with score centering.
+  `score_centered_gspo` centers a sequence-level ratio. Set `longest_response_tokens`
+  to your `max_tokens` if responses get near it, otherwise to roughly your longest
+  response. A value far above your real responses turns the loss into
+  `score_centered_reinforce`. It needs `capture_top_k`.
 - `custom` runs your own loss through Loops' `forward_backward_custom`. In
   `[training.custom_loss]`, name a `factory` as `module:callable` and give its
   `config`. A module beside the config is importable. The cookbook hands `config` to
