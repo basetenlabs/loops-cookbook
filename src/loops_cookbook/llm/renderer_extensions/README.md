@@ -143,7 +143,11 @@ change the tokens:
 
 So the extension doesn't subclass Prime's V4 renderer. It renders the template's text
 itself and tokenizes that text in one pass, as `apply_chat_template` does. It uses
-Prime only for the result types, `trim_to_turn_close` and `scan_tagged_response`.
+Prime for the result types, `trim_to_turn_close` and the tagged grammar. Its vendored
+scanner finds textual marker boundaries in one token pass with `DecodeStream`, and
+returns the same boundaries as Prime. Where a token leaves part of a character pending,
+the scanner decodes in batch, as Prime does, but only next to a marker. It falls back to
+Prime's prefix decoding when streaming is unavailable or disagrees with batch decoding.
 
 The extension renders what agents send, and it refuses the rest instead of copying
 every quirk of the template. It refuses these inputs:

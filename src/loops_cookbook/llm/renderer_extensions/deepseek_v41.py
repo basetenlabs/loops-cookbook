@@ -5,7 +5,7 @@ It follows each checkpoint's ``chat_template.jinja``: DeepSeek-V4.1-Flash at rev
 08c8657f02291e11b6f6b63e0e16014f8e748518. Prime 0.2.0 has a renderer for V4 only. V4.1
 renamed the tool-call tags, opens the prompt with ``<｜System｜>``, writes the reasoning
 effort as a number and takes images. So this module writes the template's text itself,
-and it uses Prime only for the result types, the turn-close helper and the scanner.
+and it uses Prime for the result types, the turn-close helper and the tagged grammar.
 
 It renders what agents send, and it refuses the rest instead of copying every template
 quirk. It refuses a system message after the first one, as Prime's V4.1 work does. It
@@ -45,7 +45,9 @@ from renderers.base import (
     extract_message_tool_names,
     trim_to_turn_close,
 )
-from renderers.tagged import DEEPSEEK_V4_GRAMMAR, TaggedGrammar, scan_tagged_response
+from renderers.tagged import DEEPSEEK_V4_GRAMMAR, TaggedGrammar
+
+from loops_cookbook.llm.renderer_extensions.tagged import scan_tagged_response
 
 Variant = Literal["v4.1", "1017"]
 
