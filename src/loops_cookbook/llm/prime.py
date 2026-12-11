@@ -31,6 +31,7 @@ from loops_cookbook.llm.rendering import (
     renders_back,
     token_ids,
 )
+from loops_cookbook.llm.structure import plain_copy
 
 # Only these multimodal renderers leave the loop without images, because
 # tests/contracts/test_render_pool.py checks that their text path keeps no state.
@@ -431,7 +432,7 @@ def check_tools(tools: Sequence[Tool], *, namespaces: bool = False) -> list[dict
     spaces: set[str] = set()
     called: set[str] = set()
     for tool in tools:
-        value = deepcopy(dict(tool))
+        value = plain_copy(dict(tool))
         if value.get("type") == "namespace":
             if not namespaces:
                 raise UnsupportedContextError("This renderer does not declare tool namespaces")
