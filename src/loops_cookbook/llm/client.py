@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from renderers.base import ParsedToolCall, ToolCallParseStatus
 
 from loops_cookbook.evidence import JsonValue, Sample, TrajectoryError
+from loops_cookbook.llm import structure
 from loops_cookbook.llm.images import image_bytes, image_parts, image_payload, is_image_part
 from loops_cookbook.llm.render_pool import RenderPool
 from loops_cookbook.llm.rendering import (
@@ -32,6 +33,7 @@ from loops_cookbook.llm.rendering import (
     UnsupportedContextError,
     renders_back,
 )
+from loops_cookbook.llm.structure import json_fingerprint
 from loops_cookbook.llm.transcript import TranscriptRecorder
 
 
@@ -61,6 +63,23 @@ def _same_render_input(left: Any, right: Any) -> bool:
     if left is None or type(left) in (str, int, bool, bytes):
         return left == right
     return False
+
+
+def _same_declarations(
+    left: Sequence[Mapping[str, Any]],
+    left_fingerprint: bytes | None,
+    right: Sequence[Mapping[str, Any]],
+    right_fingerprint: bytes | None,
+) -> bool:
+    """Return whether two declaration lists are equal in the sense of ``_same_render_input``.
+
+    Equal fingerprints, made once for each list, prove equality. Unequal or missing ones
+    are compared the long way, because a NaN's sign changes its fingerprint but not how
+    it renders.
+    """
+    if left_fingerprint is not None and left_fingerprint == right_fingerprint:
+        return True
+    return _same_render_input(left, right)
 
 
 class _HistoryImages:
@@ -514,6 +533,7 @@ class _BridgeCache:
 
     history: list[Mapping[str, Any]] | None
     tools: list[Mapping[str, Any]]
+    tools_fingerprint: bytes | None
     sample: Sample | None
     renderer: Renderer | None
     unrendered: dict[str, _Turn]
@@ -542,6 +562,7 @@ class Conversation:
         self._conversation_id = conversation_id or str(uuid4())
         self._previous_history: list[Mapping[str, Any]] | None = None
         self._previous_tools: list[Mapping[str, Any]] = []
+        self._previous_tools_fingerprint = json_fingerprint(self._previous_tools)
         self._last_sample: Sample | None = None
         self._last_renderer: Renderer | None = None
         self._undo: _BridgeCache | None = None
@@ -560,6 +581,7 @@ class Conversation:
         return _BridgeCache(
             self._previous_history,
             self._previous_tools,
+            self._previous_tools_fingerprint,
             self._last_sample,
             self._last_renderer,
             dict(self._unrendered),
@@ -569,6 +591,7 @@ class Conversation:
     def _restore(self, cache: _BridgeCache) -> None:
         self._previous_history = cache.history
         self._previous_tools = cache.tools
+        self._previous_tools_fingerprint = cache.tools_fingerprint
         self._last_sample = cache.sample
         self._last_renderer = cache.renderer
         self._unrendered = dict(cache.unrendered)
@@ -724,21 +747,46 @@ class Conversation:
                     "this request has images, but [rollout_runtime] has_images = false. Set "
                     "has_images = true if this rollout runtime's prompts carry images."
                 )
-            history = deepcopy(self._images.canonical(messages))
+            canonical = self._images.canonical(messages)
+            previous = self._previous_history
+            # The last message of the previous history is the reply, in the form the
+            # renderer parsed it, so it is copied again from the caller's history.
+            # Every message before it was copied from the caller's history by an earlier
+            # call and is equal to the caller's now, so it is not copied again. Nothing
+            # changes a message of ``history`` after this point, so calls may share them.
+            extends = (
+                previous is not None
+                and len(canonical) >= len(previous)
+                and _same_render_input(canonical[: len(previous)], previous)
+            )
+            shared = previous[:-1] if extends and previous else []
+            history = [*shared, *deepcopy(canonical[len(shared) :])]
             declarations = list(tools or ())
-            same_tools = _same_render_input(declarations, self._previous_tools)
+            # A stored fingerprint was made by ``json_fingerprint``, so a plain fingerprint
+            # equal to it proves the same JSON-writable value without serializing it.
+            fingerprint = structure.fingerprint(declarations)
+            same_tools = fingerprint is not None and fingerprint == self._previous_tools_fingerprint
+            if not same_tools:
+                fingerprint = json_fingerprint(declarations)
+                same_tools = _same_declarations(
+                    declarations,
+                    fingerprint,
+                    self._previous_tools,
+                    self._previous_tools_fingerprint,
+                )
             # The last call's copy is unchanged, because a renderer only ever gets a copy
             # or a renderer that copies. So equal tools reuse it instead of copying again.
             declarations = self._previous_tools if same_tools else deepcopy(declarations)
+            declarations_fingerprint = (
+                self._previous_tools_fingerprint if same_tools else fingerprint
+            )
             rendered: RenderedPrompt | None = None
             bridge = getattr(renderer, "bridge", None)
-            previous = self._previous_history
             can_bridge = (
                 previous is not None
                 # A different renderer tokenizes the same history differently.
                 and renderer is self._last_renderer
-                and len(history) >= len(previous)
-                and _same_render_input(history[: len(previous)], previous)
+                and extends
                 and same_tools
                 and all(message.get("role") != "assistant" for message in history[len(previous) :])
             )
@@ -808,6 +856,7 @@ class Conversation:
             self._last_renderer = renderer
             self._previous_history = None
             self._previous_tools = declarations
+            self._previous_tools_fingerprint = declarations_fingerprint
             try:
                 response = self._parsed(renderer, sample, history, declarations)
             except RendererFailure as failure:
@@ -996,7 +1045,9 @@ def _bridged(
     bridged prompt's prefix chunks are made from it. A declined bridge drops it here,
     before the history is rendered in full and sampled.
     """
-    options: dict[str, Any] = {"previous_messages": previous}
+    # ``history`` shares its messages with ``previous``, so a renderer that may change
+    # its inputs gets a copy of both.
+    options: dict[str, Any] = {"previous_messages": _given(renderer, previous)}
     if "previous_prompt_input" in inspect.signature(bridge).parameters:
         options["previous_prompt_input"] = last.prompt_input
     bridged = bridge(

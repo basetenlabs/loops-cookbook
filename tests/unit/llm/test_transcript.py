@@ -806,3 +806,30 @@ async def test_a_transcript_the_run_cannot_write_is_logged_and_the_attempt_seals
     sealed = await held.seal()
     assert len(sealed.samples) == 1
     assert "transcript was not written" in caplog.text and "no space left" in caplog.text
+
+
+async def test_a_message_resent_every_turn_is_recorded_as_if_spelled_afresh():
+    """Equal messages repeated across turns and within one request rebuild exactly, tools included."""
+    model, held = access()
+    chat = model.llm().conversation()
+    tools = [LOOKUP, SEARCH, LOOKUP]
+    history = [user("start"), {"role": "tool", "content": "ok", "n": 1}]
+    requests = []
+    for _ in range(4):
+        requests.append(copy.deepcopy(history))
+        reply = await chat.generate(messages=history, tools=tools)
+        # The same two messages come back every turn, once as an int and once as a float.
+        history = [
+            *history,
+            reply.native_message,
+            {"role": "tool", "content": "ok", "n": 1},
+            {"role": "tool", "content": "ok", "n": 1.0},
+        ]
+
+    transcript = await sealed_transcript(held)
+    turns = [sealed.turn for sealed in transcript.turns]
+    rebuilt = [thaw(transcript.request(turn.sample_id)) for turn in turns]
+    assert [json.dumps(r) for r in rebuilt] == [json.dumps(r) for r in requests]
+    assert len({digest for turn in turns for digest in turn.tools}) == 2
+    assert all(turn.tools == turns[0].tools for turn in turns)
+    assert [thaw(transcript.tools[digest]) for digest in turns[0].tools] == tools

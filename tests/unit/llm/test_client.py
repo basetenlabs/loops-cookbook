@@ -376,7 +376,7 @@ class Spoiler(Renderer):
         return rendered
 
     def bridge(self, prompt, completion, messages, tools, **kwargs):
-        self._spoil(messages, tools)
+        self._spoil([*messages, *kwargs.get("previous_messages", ())], tools)
         return (*prompt, *completion, 3)
 
     def parse(self, prompt, completion, tools):
@@ -402,6 +402,19 @@ async def test_what_a_renderer_does_with_its_inputs_never_changes_the_conversati
     # tools, while they stay equal, instead of a copy per call.
     given = {id(tools) for tools in renderer.tools_given}
     assert len(given) == (1 if copies_inputs else len(renderer.tools_given))
+
+
+async def test_tools_resent_with_a_nan_of_the_other_sign_still_bridge():
+    """NaNs of opposite sign render alike, so resending them keeps the bridge."""
+    renderer = Spoiler(copies_inputs=False)
+    chat = direct_llm(ScriptedSampler(), renderer).conversation()
+    history = [{"role": "user", "content": "start"}]
+    nan = float("nan")
+    for turn, default in enumerate((nan, -nan, nan)):
+        tools = [{"name": "z", "default": default}]
+        response = await chat.generate(messages=history, tools=tools, max_tokens=2)
+        history = [*history, response.history_message, {"role": "tool", "content": f"r{turn}"}]
+    assert len(renderer.calls) == 1
 
 
 @pytest.mark.parametrize("copies_inputs", [False, True])
@@ -870,3 +883,67 @@ async def test_a_retry_that_parsed_does_not_release_a_turn_the_history_still_hol
     with pytest.raises(RenderingError, match="did not parse"):  # tools changed: no bridge
         await chat.generate(messages=history, tools=[{"name": "sh"}], max_tokens=2)
     assert len(sampler.params) == 2
+
+
+class RecordingRenderer(Renderer):
+    """Records what render and bridge receive, as the values they had when called."""
+
+    def __init__(self, *, copies_inputs):
+        super().__init__()
+        self.copies_inputs = copies_inputs
+        self.bridges = []
+        self.bridge = self._bridge
+
+    def _bridge(self, prompt, completion, messages, tools, *, previous_messages):
+        self.bridges.append(deepcopy((messages, tools, previous_messages)))
+        return (*prompt, *completion, 3)
+
+
+@pytest.mark.parametrize("copies_inputs", [False, True])
+async def test_every_render_and_bridge_gets_the_history_the_agent_sent(copies_inputs):
+    """A history grown over many turns reaches the renderer as the agent sent it, tools included."""
+    renderer = RecordingRenderer(copies_inputs=copies_inputs)
+    chat = direct_llm(ScriptedSampler(), renderer).conversation()
+    tools = [{"type": "function", "function": {"name": "lookup", "parameters": {"n": 1}}}]
+    history = [{"role": "user", "content": "start"}]
+    sent = []
+    for turn in range(6):
+        sent.append(deepcopy(history))
+        response = await chat.generate(messages=history, tools=tools, max_tokens=2)
+        history = [
+            *history,
+            response.history_message,
+            {"role": "tool", "tool_call_id": str(turn), "content": [{"type": "text", "text": "r"}]},
+        ]
+    assert len(renderer.calls) == 1
+    assert renderer.calls[0] == (sent[0], tools)
+    for turn, (new, given_tools, previous) in enumerate(renderer.bridges, start=1):
+        assert previous == sent[turn][: len(previous)]
+        assert new == sent[turn][len(previous) :]
+        assert given_tools == tools
+
+
+@pytest.mark.parametrize("copies_inputs", [False, True])
+async def test_a_message_the_agent_edits_after_a_call_is_never_taken_as_the_history_it_sent(
+    copies_inputs,
+):
+    """Messages shared between calls are the conversation's own copies, never the agent's."""
+    renderer = RecordingRenderer(copies_inputs=copies_inputs)
+    chat = direct_llm(ScriptedSampler(), renderer).conversation()
+    history = [{"role": "user", "content": [{"type": "text", "text": "start"}]}]
+    for turn in range(3):
+        response = await chat.generate(messages=history, max_tokens=2)
+        history = [*history, response.history_message, {"role": "tool", "content": f"r{turn}"}]
+    assert len(renderer.calls) == 1 and len(renderer.bridges) == 2
+
+    history[0]["content"][0]["text"] = "edited"
+    response = await chat.generate(messages=history, max_tokens=2)
+    # The edit is an earlier message that changed, so the history is rendered in full,
+    # with the edit, and the conversation's copy of the old message is not what it saw.
+    assert len(renderer.calls) == 2 and len(renderer.bridges) == 2
+    assert renderer.calls[1][0][0]["content"][0]["text"] == "edited"
+
+    history = [*history, response.history_message, {"role": "tool", "content": "next"}]
+    await chat.generate(messages=history, max_tokens=2)
+    assert len(renderer.calls) == 2 and len(renderer.bridges) == 3
+    assert renderer.bridges[2][2][0]["content"][0]["text"] == "edited"
