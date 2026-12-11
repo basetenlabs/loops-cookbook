@@ -336,6 +336,8 @@ class Pipeline:
         # The floored share of those outcomes, or 1 before any. It is set when an
         # outcome is recorded, because every admission check reads it.
         self._survival_share = Fraction(1)
+        # Admission checks repeat many times between changes to their inputs.
+        self._room_cache: bool | None = None
         self._judged: set[str] = set()
         # Groups that lost a member to staleness before they were judged. Their fate
         # reflects how the window was sized, not how the task goes, so it stays out of
@@ -475,6 +477,7 @@ class Pipeline:
         self._survival_share = max(
             _MIN_SURVIVAL, Fraction(sum(self._outcomes), len(self._outcomes))
         )
+        self._invalidate_room()
         self._account_hold()  # Survival sizes the window, so this can close it.
 
     def _survival(self) -> Fraction:
@@ -521,6 +524,10 @@ class Pipeline:
         fresh = batches * self._training.groups_per_step
         return _admission_window(fresh, self._survival(), self._training.groups_per_step)
 
+    def _invalidate_room(self) -> None:
+        """Invalidate the cached admission decision after one of its inputs changes."""
+        self._room_cache = None
+
     def _room(self) -> bool:
         """Whether there is room for one more group, by two bounds.
 
@@ -533,9 +540,14 @@ class Pipeline:
         two windows are one, and the guarantee binds first, so admission is by groups
         alone.
         """
+        if self._room_cache is not None:
+            return self._room_cache
         size = self._training.group_size
         paced = self._committed_rollouts() + size <= self._window() * size
-        return paced and self._committed() < self._window(self._training.steps_off_policy)
+        self._room_cache = paced and self._committed() < self._window(
+            self._training.steps_off_policy
+        )
+        return self._room_cache
 
     def _needed(self) -> bool:
         """Whether the steps left to train can use one more group.
@@ -583,6 +595,7 @@ class Pipeline:
         training or the group is dropped.
         """
         self._started_groups.add(group_id)
+        self._invalidate_room()
 
     def order(self, group_id: str) -> int:
         """Return a group's admission order, which is the order groups were dispatched in.
@@ -682,6 +695,7 @@ class Pipeline:
     ) -> None:
         group = unit.group
         group.resolved += 1
+        self._invalidate_room()
         now = time.monotonic()
         if group.first_resolved_at is None:
             group.first_resolved_at = now
@@ -777,6 +791,7 @@ class Pipeline:
         self._lost_to_staleness.discard(group.group_id)
         self._judged.discard(group.group_id)
         self._group_index.pop(group.group_id, None)
+        self._invalidate_room()
         self.capacity.notify()
 
     def _drop_stale(self, group: Group) -> None:
@@ -1020,6 +1035,7 @@ class Pipeline:
         ):
             raise ValueError("training needs one complete selected batch")
         self._training_groups = {group.group_id for group in groups}
+        self._invalidate_room()
         if self._freed is not None:
             freed, self._last_spare = self._freed
             self._last_wait = time.monotonic() - freed
@@ -1182,6 +1198,7 @@ class Pipeline:
         self._judged.clear()
         self._retained.clear()
         self._ready.clear()
+        self._invalidate_room()
         for queue in (self._to_sample, self._to_group_grade):
             while not queue.empty():
                 queue.get_nowait()
