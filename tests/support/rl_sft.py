@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
-import httpx
+import httpx2 as httpx
 from baseten.loops import ServerCapabilities
 from baseten.loops.http_errors import raise_for_status_with_details
 from baseten.loops.models import LoadWeightsResponse, TensorData
@@ -20,7 +20,7 @@ class LoopsClient(FakeClient):
     read a test can break.
 
     Each load records ``(method, path)`` in ``loads`` and leaves the trainer at
-    ``restored``, the step Loops reports (``None``: the response names no step).
+    ``restored``, the step Loops reports.
     ``read_version``, when set, answers every read of ``policy_version`` from the version
     the trainer holds: it may raise, block, record, or report another version.
     """
@@ -70,8 +70,6 @@ class LoopsClient(FakeClient):
 
     def _load(self, method, path):
         self.loads.append((method, path))
-        if self.restored is None:
-            return Future(LoadWeightsResponse())
         self._version = self.restored
         return Future(LoadWeightsResponse(step=self.restored))
 

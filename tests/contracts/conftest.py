@@ -22,11 +22,45 @@ def pinned_snapshot(cache: str, repo: str, revision: str) -> Path:
     return snapshot
 
 
+QWEN4_MODEL = "Qwen/Qwen4-35B-A3B"
+QWEN4_REVISION = "849378c8db0d4537b7c6731738147378729d8920"  # Prime's pin for Qwen4
+
+# Repos whose tokenizer is code in the repo, which the cookbook loads through Prime.
+REMOTE_CODE_TOKENIZERS = {QWEN4_MODEL: QWEN4_REVISION}
+
+
+def _remote_code_tokenizer(repo: str, revision: str, variable: str):
+    """Load a tokenizer that is code in its repo, as ``load_tokenizer`` would.
+
+    A download goes through the cookbook's own loader, so it checks Prime's pin too. A
+    hub cache loads through the same Prime path that the loader falls back to.
+    """
+    from renderers.base import TRUSTED_REVISIONS, _load_tokenizer_via_auto
+
+    from loops_cookbook.llm.factory import load_tokenizer
+
+    assert TRUSTED_REVISIONS.get(repo) == revision, f"Prime pins {repo} elsewhere"
+    cache = os.environ.get(variable)
+    if cache:
+        snapshot = pinned_snapshot(cache, repo, revision)
+        tokenizer = _load_tokenizer_via_auto(
+            str(snapshot), local_files_only=True, trust_remote_code=True
+        )
+    elif os.environ.get("LOOPS_DOWNLOAD_CONTRACT_MODELS"):
+        tokenizer = load_tokenizer(repo)
+    else:
+        pytest.skip(f"set {variable} or LOOPS_DOWNLOAD_CONTRACT_MODELS=1")
+    tokenizer.name_or_path = repo  # lets an extension find the processor by name
+    return tokenizer
+
+
 def pinned_tokenizer(repo: str, revision: str, variable: str):
     """``repo`` at ``revision``: from the hub cache ``variable`` names, or downloaded when
     ``LOOPS_DOWNLOAD_CONTRACT_MODELS`` is set; otherwise the test skips."""
     from transformers import AutoTokenizer
 
+    if repo in REMOTE_CODE_TOKENIZERS:
+        return _remote_code_tokenizer(repo, revision, variable)
     cache = os.environ.get(variable)
     if cache:
         snapshot = pinned_snapshot(cache, repo, revision)
@@ -269,6 +303,7 @@ MULTIMODAL_MODELS = {
         "828496eeae4c243ff1a22f7f28ff83694f2f7bc9",
         "LOOPS_INKLING_TOKENIZER_CACHE",
     ),
+    QWEN4_MODEL: (QWEN4_REVISION, "LOOPS_QWEN_TOKENIZER_CACHE"),
 }
 
 

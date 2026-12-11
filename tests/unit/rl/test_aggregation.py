@@ -103,9 +103,9 @@ def test_multiturn_actions_use_one_episode_budget_and_tool_tokens_are_ignored():
     assert len(batch.rows) == 1
     assert batch.report.action_tokens == batch.report.active_tokens == 3
     assert batch.report.denominator == 60
-    assert batch.rows[0].datum.loss_fn_inputs["target_tokens"].data == [2, 3, 4, 90, 91, 5]
+    assert batch.rows[0].datum.loss_fn_inputs["target_tokens"].data.tolist() == [2, 3, 4, 90, 91, 5]
     assert batch.rows[0].actions == ((1, 3), (5, 6))
-    assert batch.rows[0].datum.loss_fn_inputs["advantages"].data == pytest.approx(
+    assert batch.rows[0].datum.loss_fn_inputs["advantages"].data.tolist() == pytest.approx(
         [0, 0.5 / 60, 0.5 / 60, 0, 0, 0.5 / 60]
     )
 
@@ -128,12 +128,10 @@ def test_active_mask_is_evaluated_after_float32_conversion():
 
 @pytest.mark.parametrize("value", [float("inf"), 1e40])
 def test_float32_overflow_is_rejected_before_submission(value):
-    overflow = row("overflow", 1, 1.0)
-    overflow.datum.loss_fn_inputs["advantages"] = TensorData(
-        data=[0, value], dtype="float32", shape=[2]
-    )
-    with pytest.raises(ValueError, match="finite in float32"):
-        aggregate_loss([[overflow]], settings("token_mean"))
+    # The SDK refuses the tensor when it is built, so no datum can carry the overflow
+    # to aggregation.
+    with pytest.raises(ValueError):
+        TensorData(data=[0, value], dtype="float32", shape=[2])
 
 
 def test_scaling_cannot_silently_drop_active_tokens():
@@ -209,5 +207,5 @@ def test_policy_gradients_match_direct_reduction_across_transport_chunks(
 def test_weighted_float32_storage_matches_backend_precision(groups):
     batch = aggregate_loss(groups, settings("task_mean"))
     for weighted in batch.rows:
-        values = weighted.datum.loss_fn_inputs["advantages"].data
+        values = weighted.datum.loss_fn_inputs["advantages"].data.tolist()
         assert list(array("f", values)) == values

@@ -43,6 +43,8 @@ from loops_cookbook.rl.slices import in_slices, whole
 def reference_build_datums(trajectory, advantage, chains=None):
     if not isfinite(advantage):
         raise TrajectoryError("advantage must be finite")
+    if not isfinite(array("f", [advantage])[0]):
+        raise TrajectoryError("advantage must be finite in float32")
     parts = trajectory.chains if chains is None else chains
     if not parts:
         raise TrajectoryError(f"rollout {trajectory.identity.rollout_id} has no samples")
@@ -135,7 +137,9 @@ def reference_active_positions(datum):
     weights = reference_float32(datum.loss_fn_inputs["advantages"].data)
     return sum(
         target != IGNORE_INDEX and weight != 0
-        for target, weight in zip(datum.loss_fn_inputs["target_tokens"].data, weights, strict=True)
+        for target, weight in zip(
+            datum.loss_fn_inputs["target_tokens"].data.tolist(), weights, strict=True
+        )
     )
 
 
@@ -475,6 +479,6 @@ def test_a_rollout_that_trains_nothing_is_in_the_baseline_and_has_no_rows():
     up, down, _ = advantages([1.0, 0.0, 0.0])
     assert batch.advantages == [up, down, down] and up == pytest.approx(2 / 3)
     rows = build_rows(solved, up) + build_rows(failed, down)
-    assert [row.datum.model_dump() for row in batch.rows] == [
-        row.datum.model_dump() for row in normalize_batch_provenance(rows, enabled=True)
+    assert [row.datum for row in batch.rows] == [
+        row.datum for row in normalize_batch_provenance(rows, enabled=True)
     ]

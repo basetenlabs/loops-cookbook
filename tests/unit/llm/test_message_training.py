@@ -60,8 +60,8 @@ async def test_message_tool_turns_compile_one_datum_without_reencoding():
     (row,) = build_rows(rollout, 0.5)
     datum = row.datum
     assert datum.model_input.to_ints() == [10, 11, 901, 99, 20, 902]
-    assert datum.loss_fn_inputs["target_tokens"].data == [11, 901, 99, 20, 902, 99]
-    assert datum.loss_fn_inputs["logprobs"].data == [0, -0.125, -0.25, 0, -0.125, -0.25]
+    assert datum.loss_fn_inputs["target_tokens"].data.tolist() == [11, 901, 99, 20, 902, 99]
+    assert datum.loss_fn_inputs["logprobs"].data.tolist() == [0, -0.125, -0.25, 0, -0.125, -0.25]
     assert row.actions == ((1, 3), (4, 6))
     assert {span.sequence_id for span in datum.loss_fn_input_spans} == {"seq-1", "seq-2"}
 
@@ -79,7 +79,7 @@ async def test_message_single_fork_continuation_merges_exact_prefix_and_keeps_re
     rows = build_rows(make_rollout("t", "g", "r", llm.samples, reward=1), 0.5)
     assert len(rows) == 1
     assert sum(row.trained_positions for row in rows) == 4
-    assert rows[0].datum.loss_fn_inputs["target_tokens"].data == [11, 901, 99, 20, 902, 99]
+    assert rows[0].datum.loss_fn_inputs["target_tokens"].data.tolist() == [11, 901, 99, 20, 902, 99]
     assert rows[0].routed
 
 

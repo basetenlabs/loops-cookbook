@@ -5,7 +5,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace as NS
 
-import httpx
+import httpx2 as httpx
 import pytest
 from support.builders import make_config
 

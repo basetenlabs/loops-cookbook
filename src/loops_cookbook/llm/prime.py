@@ -44,6 +44,7 @@ POOLED_WITHOUT_IMAGES = frozenset(
         "loops_cookbook.llm.renderer_extensions.qwen35.Qwen35CompatibilityRenderer",
         "loops_cookbook.llm.renderer_extensions.qwen36.Qwen36ArgumentsRenderer",
         "loops_cookbook.llm.renderer_extensions.qwen36.Qwen38ArgumentsRenderer",
+        "loops_cookbook.llm.renderer_extensions.qwen4.Qwen4ArgumentsRenderer",
     }
 )
 
@@ -115,7 +116,8 @@ class PrimeRenderer:
             self._renderer.render, checked, tools=check_tools(tools), add_generation_prompt=True
         )
         ids = token_ids(rendered.token_ids)
-        images = [image_bytes(part) for part in _rendered_image_parts(rendered, checked)]
+        order = renderers.base.render_order(self._renderer, list(checked))
+        images = [image_bytes(part) for part in _rendered_image_parts(rendered, checked, order)]
         return RenderedPrompt(
             ids, model_input_from_placeholders(ids, _placeholders(rendered), images)
         )
@@ -135,7 +137,8 @@ class PrimeRenderer:
                 f"{type(self._renderer).__name__} does not report which tokens the model "
                 "generates, which supervised training needs"
             )
-        images = [image_bytes(part) for part in _rendered_image_parts(rendered, checked)]
+        order = renderers.base.render_order(self._renderer, list(checked))
+        images = [image_bytes(part) for part in _rendered_image_parts(rendered, checked, order)]
         return RenderedConversation(
             ids,
             model_input_from_placeholders(ids, _placeholders(rendered), images),
@@ -214,6 +217,11 @@ class PrimeRenderer:
             # and its Nemotron 3.5 renderer then declines every bridge.
             if previous_count:
                 options["previous_multi_modal_data"] = _slim_multimodal(previous_prompt_input)
+        call_ids = None
+        if getattr(self._renderer, "supports_previous_tool_call_ids", False):
+            call_ids = _previous_tool_call_ids(previous_messages)
+            if call_ids is not None:
+                options["previous_tool_call_ids"] = call_ids
         previous_input = previous_prompt_input or ModelInput.from_ints(list(prompt_ids))
         # Prime takes lists, so this call is the one place the bridge expands the prefix.
         result = _call(
@@ -233,7 +241,8 @@ class PrimeRenderer:
         tail = [
             (offset - prior, length) for offset, length in _placeholders(result)[previous_count:]
         ]
-        images = [image_bytes(part) for part in _rendered_image_parts(result, messages)]
+        order = _bridged_order(self._renderer, messages, call_ids)
+        images = [image_bytes(part) for part in _rendered_image_parts(result, messages, order)]
         prefix = previous_input.append(EncodedTextChunk(tokens=list(completion_ids)))
         extension = model_input_from_placeholders(ids[prior:], tail, images)
         return RenderedPrompt(ids, ModelInput(chunks=[*prefix.chunks, *extension.chunks]))
@@ -402,14 +411,16 @@ def _placeholders(rendered: Any) -> list[tuple[int, int]]:
     return [(p.offset, p.length) for p in data.mm_placeholders.get("image", [])]
 
 
-def _rendered_image_parts(rendered: Any, messages: Sequence[Message]) -> list[Message]:
+def _rendered_image_parts(
+    rendered: Any, messages: Sequence[Message], order: Sequence[int] | None
+) -> list[Message]:
     """Return the image parts in placeholder order.
 
-    A renderer that reorders messages reports the parts it rendered in ``mm_items``.
-    For example, the GLM extension sorts tool results into call order, as the Hugging
-    Face template does. When a renderer reports its parts, that order wins. Prime's
-    own renderers put PIL images there and render messages in the order given, so
-    history order is used for them.
+    A renderer that reports the parts it rendered in ``mm_items`` wins. The GLM
+    extension does, because it sorts tool results into call order. Prime's own
+    renderers put processed pixels there instead, so their parts follow ``order``, the
+    order in which the renderer emitted ``messages``. Qwen4, for one, sorts tool
+    results into call order. Without a usable order, history order is used.
     """
     fallback = image_parts(messages)
     data = getattr(rendered, "multi_modal_data", None)
@@ -417,7 +428,31 @@ def _rendered_image_parts(rendered: Any, messages: Sequence[Message]) -> list[Me
     reported = [item for item in items if is_image_part(item)]
     if reported and len(reported) == len(fallback):
         return reported
-    return fallback
+    if order is None or sorted(order) != list(range(len(messages))):
+        return fallback
+    return image_parts([messages[i] for i in order])
+
+
+def _bridged_order(
+    renderer: Any, messages: Sequence[Message], call_ids: Sequence[str] | None
+) -> list[int] | None:
+    """Return the order in which a bridge emits ``messages``, after the calls ``call_ids``.
+
+    A bridge that was given the previous turn's call IDs orders the new tool results
+    as a full render orders them after an assistant turn with those calls. Without
+    them, a bridge keeps the order given, so the result is ``None``.
+    """
+    if call_ids is None:
+        return None
+    lead: Message = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [{"id": call_id} for call_id in call_ids],
+    }
+    order = renderers.base.render_order(renderer, [lead, *messages])
+    if order is None or order[0] != 0:
+        return None
+    return [index - 1 for index in order[1:]]
 
 
 def _slim_multimodal(previous_prompt_input: ModelInput):
@@ -430,3 +465,29 @@ def _slim_multimodal(previous_prompt_input: ModelInput):
         mm_placeholders={"image": [PlaceholderRange(offset=o, length=n) for o, n in spans]},
         mm_items={"image": [{} for _ in spans]},
     )
+
+
+def _previous_tool_call_ids(previous_messages: Sequence[Message]) -> list[str] | None:
+    """Return the IDs of the calls in the last assistant message, in order.
+
+    A renderer that sorts tool results by call ID needs them to bridge several results.
+    Some formats, Qwen4's among them, write no call IDs, so a parsed turn has none. The
+    result is then ``[]``: the results can't be sorted by call, so a full render keeps
+    them in the order given, and so does the bridge. The result is ``None`` when the
+    last message isn't an assistant turn with calls, or when only some calls have IDs.
+    The renderer then bridges only what it can order without them.
+    """
+    if not previous_messages:
+        return None
+    last = previous_messages[-1]
+    if last.get("role") != "assistant":
+        return None
+    calls = last.get("tool_calls") or []
+    if not calls or not all(isinstance(call, dict) for call in calls):
+        return None
+    ids = [call.get("id") for call in calls]
+    if all(call_id is None for call_id in ids):
+        return []
+    if not all(isinstance(call_id, str) and call_id for call_id in ids):
+        return None
+    return ids

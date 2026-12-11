@@ -86,7 +86,8 @@ Each `generate(messages=..., tools=..., ...)` call does four things:
    all of the conversation's prompts share, at four bytes a token. `prompt_chunks` is
    the prompt's chunk structure over that span, and it holds image chunks by reference.
    `sample.prompt_input` builds the Loops `ModelInput` from the two each time it is
-   read. A reader that keeps a `ModelInput` keeps a Python int for each token.
+   read. A reader that keeps a `ModelInput` keeps a second copy of the prompt's tokens,
+   as a read-only `uint32` array for each text chunk.
 
    With `[output].trace` set to anything but `off`, the run also appends each
    `Sample` to `samples/<attempt ID>.jsonl` in the run directory. Only `trace = "full"`

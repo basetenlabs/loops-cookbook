@@ -49,7 +49,7 @@ def test_adjacent_and_edge_images_have_no_empty_text_chunks():
     ids = (PAD, PAD, PAD, PAD)
     built = model_input_from_placeholders(ids, [(0, 2), (2, 2)], [(PNG, "png"), (PNG, "jpeg")])
     assert all(isinstance(c, ImageChunk) for c in built.chunks) and built.length == 4
-    assert model_input_from_placeholders((1,), [], []).chunks[0].tokens == [1]
+    assert model_input_from_placeholders((1,), [], []).chunks[0].tokens.tolist() == [1]
 
 
 @pytest.mark.parametrize(
@@ -489,7 +489,8 @@ def test_two_turn_image_rollout_builds_one_datum_with_image_chunks_and_shifted_l
         "EncodedTextChunk",
         "EncodedTextChunk",
     ]
-    assert datum.loss_fn_inputs["target_tokens"].data[len(prompt) - 1 : len(prompt) + 1] == [5, 6]
+    targets = datum.loss_fn_inputs["target_tokens"].data.tolist()
+    assert targets[len(prompt) - 1 : len(prompt) + 1] == [5, 6]
 
 
 def test_single_token_completion_keeps_the_prompt_chunks_unchanged():

@@ -22,7 +22,7 @@ import re
 import uuid
 from pathlib import Path
 
-import httpx
+import httpx2 as httpx
 import pytest
 from baseten.loops import ServiceClient
 from baseten.loops.models import AdamParams, Datum, ModelInput, TensorData

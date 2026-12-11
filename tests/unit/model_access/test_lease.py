@@ -280,7 +280,7 @@ async def test_a_recording_sampler_still_samples_text_and_keeps_its_record():
 
 @pytest.mark.parametrize("affinity", [None, "run-unique:rollout-1"])
 async def test_affinity_is_opt_in_on_actual_sdk_request(monkeypatch, affinity):
-    import httpx
+    import httpx2 as httpx
     from baseten.loops.sampling_client import LocalDeployment, SamplingClient
 
     requests = []
@@ -305,7 +305,7 @@ async def test_affinity_is_opt_in_on_actual_sdk_request(monkeypatch, affinity):
 def sdk_sampler(monkeypatch, requests):
     """A real SDK sampling client whose requests land in ``requests``: the SDK's own
     cached client over a mock transport, so one sampler serves every attempt."""
-    import httpx
+    import httpx2 as httpx
     from baseten.loops._async_client import _LazyAsyncClient
     from baseten.loops.sampling_client import LocalDeployment, SamplingClient
 
@@ -479,7 +479,7 @@ async def test_a_generation_that_raises_after_admission_poisons_the_lease_with_i
 
 
 def _sdk_errors():
-    import httpx
+    import httpx2 as httpx
     from baseten.loops.sampling_client import SamplerTerminatedError, SampleTimeoutError
 
     request = httpx.Request("POST", "http://sampler/sample")

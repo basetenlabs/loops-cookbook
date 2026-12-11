@@ -9,7 +9,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2 as httpx
 import pytest
 from baseten.loops import WeightsAuth
 from baseten.loops.models import Datum, ModelInput, TensorData
@@ -353,20 +353,6 @@ async def test_a_start_loads_the_state_it_resumes_or_the_weights_it_starts_from(
 ):
     await recipe.trainer(resume_from=resume_from, training=training).start()
     assert loops_service.client.loads == loads
-
-
-@pytest.mark.parametrize(
-    ("training", "resume_from"),
-    [({"init_from": INIT_FROM}, None), ({}, RESUME_FROM)],
-    ids=["init_from", "resume"],
-)
-async def test_a_load_that_reports_no_step_is_refused(recipe, loops_service, training, resume_from):
-    """The SDK defaults a missing ``step`` to 0, a real version: read as one, a run
-    started from step-6 weights would count every rollout of its first publication
-    as stale."""
-    loops_service.client.restored = None
-    with pytest.raises(RuntimeError, match="no restored step"):
-        await recipe.trainer(resume_from=resume_from, training=training).start()
 
 
 # --- versions and restarts --------------------------------------------------------

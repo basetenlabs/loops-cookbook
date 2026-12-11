@@ -31,6 +31,8 @@ from .conftest import (
     NEMOTRON_SUPER_VL_REVISIONS,
     NEMOTRON_ULTRA,
     NEMOTRON_ULTRA_REVISION,
+    QWEN4_MODEL,
+    QWEN4_REVISION,
     pinned_tokenizer,
 )
 from .test_invalid_output_continuation import Sampler, _post
@@ -318,6 +320,14 @@ XML_MODELS = {
         "",
         False,
     ),
+    QWEN4_MODEL: (
+        QWEN4_REVISION,
+        "LOOPS_QWEN_TOKENIZER_CACHE",
+        None,
+        {"enable_thinking": False},
+        "",
+        False,
+    ),
     NEMOTRON_SUPER: (
         NEMOTRON_SUPER_REVISION,
         "LOOPS_NEMOTRON_TOKENIZER_CACHE",
@@ -349,8 +359,8 @@ XML_MODELS = {
 def xml_model(request):
     """Return each XML-format model's tokenizer, renderer, reply prefix and null spelling.
 
-    The models are Qwen3.5 through the opt-in extension, and Qwen3.6, Qwen3.8 and the
-    Nemotron extensions as the cookbook selects them. The last value says whether the
+    The models are Qwen3.5 through the opt-in extension, and Qwen3.6, Qwen3.8, Qwen4 and
+    the Nemotron extensions as the cookbook selects them. The last value says whether the
     template writes booleans and null the way Python does.
     """
     revision, variable, setting, options, prefix, python_null = XML_MODELS[request.param]
@@ -366,7 +376,7 @@ def test_xml_random_calls_parse_back_to_themselves(xml_model, seed):
     """Parse random calls back with booleans and null as each template writes them.
 
     Qwen3.5's and Nemotron's templates write ``True`` and ``None``. Qwen3.6's and
-    Qwen3.8's templates write JSON.
+    Qwen3.8's templates and Qwen4's encoder write JSON.
     """
     tokenizer, renderer, prefix, python_null, options = xml_model
     arguments = random_arguments(random.Random(seed), XML_MARKUP, python_null=python_null)
