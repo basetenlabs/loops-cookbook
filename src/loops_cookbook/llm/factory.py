@@ -14,6 +14,7 @@ from pathlib import Path
 
 import renderers
 from renderers.base import TRUSTED_REVISIONS
+from renderers.base import load_tokenizer as prime_load_tokenizer
 from renderers.glm5 import GLM53Renderer
 
 from loops_cookbook.evidence import JsonValue
@@ -32,6 +33,7 @@ _MUSE_SPARK = f"{_EXTENSIONS}.muse_spark:renderer"
 _KIMI_K3 = f"{_EXTENSIONS}.kimi_k3:renderer"
 _QWEN36 = f"{_EXTENSIONS}.qwen36:qwen36"
 _QWEN38 = f"{_EXTENSIONS}.qwen36:qwen38"
+_QWEN4 = f"{_EXTENSIONS}.qwen4:qwen4"
 _DEEPSEEK_V41 = f"{_EXTENSIONS}.deepseek_v41:v41"
 _DEEPSEEK_V41_1017 = f"{_EXTENSIONS}.deepseek_v41:v41_1017"
 
@@ -55,6 +57,8 @@ COOKBOOK_RENDERERS: dict[str, str] = {
     "Qwen/Qwen3.6-27B": _QWEN36,
     "Qwen/Qwen3.6-35B-A3B": _QWEN36,
     "Qwen/Qwen3.8-27B": _QWEN38,
+    "Qwen/Qwen4-35B-A3B": _QWEN4,
+    "Qwen/Qwen4-35B-A3B-FP8": _QWEN4,
     "deepseek-ai/DeepSeek-V4.1-Flash": _DEEPSEEK_V41,
     "deepseek-ai/DeepSeek-V4.1-Flash-1017": _DEEPSEEK_V41_1017,
 }
@@ -108,7 +112,10 @@ def load_tokenizer(source: str) -> object:
     command runs. Name a directory with a path, as ``is_local_path`` defines one.
 
     A repo in ``TRUSTED_TOKENIZER_REVISIONS`` loads at its pinned commit, with that
-    commit's own tokenizer code. Any other source runs no code from the repo.
+    commit's own tokenizer code. Any other source runs no code from the repo. A repo
+    that Prime pins loads through Prime's loader. Qwen4's tokenizer needs it, because
+    transformers can't build Qwen4's model config, and the tokenizer code names
+    ``xgrammar``, which the cookbook doesn't install. Prime's loader handles both.
     """
     if not is_local_path(source) and Path(source).is_dir():
         raise ValueError(
@@ -119,6 +126,8 @@ def load_tokenizer(source: str) -> object:
     # caller needs it.
     from transformers import AutoTokenizer
 
+    if source in TRUSTED_REVISIONS:
+        return prime_load_tokenizer(source)
     revision = TRUSTED_TOKENIZER_REVISIONS.get(source)
     if revision is not None:
         return AutoTokenizer.from_pretrained(source, revision=revision, trust_remote_code=True)

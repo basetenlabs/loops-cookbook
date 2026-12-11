@@ -129,6 +129,23 @@ def test_only_a_pinned_repo_runs_its_tokenizer_code_at_its_commit(monkeypatch, s
     assert calls == [(source, expected)]
 
 
+def test_a_repo_that_prime_pins_loads_through_prime(monkeypatch):
+    """Qwen4's tokenizer needs Prime's loader, which pins it and skips ``xgrammar``."""
+    import transformers
+
+    from loops_cookbook.llm import factory
+
+    calls = []
+    monkeypatch.setattr(factory, "prime_load_tokenizer", lambda name: calls.append(name))
+    monkeypatch.setattr(
+        transformers.AutoTokenizer,
+        "from_pretrained",
+        lambda name, **kwargs: pytest.fail("loaded without Prime's pin"),
+    )
+    factory.load_tokenizer("Qwen/Qwen4-35B-A3B")
+    assert calls == ["Qwen/Qwen4-35B-A3B"]
+
+
 @pytest.mark.parametrize(
     "path,match",
     [
