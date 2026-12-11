@@ -248,14 +248,28 @@ cookbook's transformers can't build Qwen4's model config. The tokenizer code als
 names `xgrammar`, which only SGLang uses and the cookbook doesn't install. To move to a
 new commit, move to the Prime release that pins it, and run the contract tests.
 
-Qwen4 orders the results in a tool message by the IDs of the calls that the previous
+Qwen4 sorts consecutive tool results by the IDs of the calls that the previous
 assistant turn made. Prime's bridge declines several new tool results unless it gets
 those IDs. `PrimeRenderer.bridge` passes them, from the previous assistant message, to
-every Prime renderer that sets `supports_previous_tool_call_ids`.
+every Prime renderer that sets `supports_previous_tool_call_ids`. Qwen4's format writes
+no call IDs, so a parsed turn has none. The adapter then passes an empty list: a full
+render can't sort those results by call and keeps them in the order given, and so
+does the bridge.
+
+Because Qwen4 can emit tool results in a different order from the history, their
+images can come out of history order too. Prime's `mm_items` hold processed pixels,
+not image parts. So `PrimeRenderer` pairs placeholders with image parts in the order
+from Prime's public `renderers.base.render_order`, for full renders and bridges.
+
+The FP8 repository ships the same tokenizer and processor files as the BF16 one, so
+both use this renderer.
 
 `tests/contracts/test_tool_argument_round_trip.py` renders random arguments through the
 pinned encoder and parses them back. `tests/contracts/test_render_pool.py` checks that
 the renderer keeps no state without images, which `POOLED_WITHOUT_IMAGES` relies on.
+`tests/contracts/test_qwen4_images.py` checks that image bytes stay on their own
+placeholders when tool results arrive out of call order, and that a parsed turn with
+several calls bridges to the same tokens as a full render.
 
 ## Qwen3.5 tool-call parsing (`qwen35.py`)
 

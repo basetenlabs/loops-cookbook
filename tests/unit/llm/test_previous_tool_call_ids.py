@@ -48,12 +48,18 @@ def test_the_ids_come_from_the_last_assistant_turn_in_call_order():
         [{"role": "user", "content": "go"}],
         [{"role": "assistant", "content": "done"}],
         [_assistant("a", "")],
-        [{"role": "assistant", "content": "", "tool_calls": [{"type": "function"}]}],
+        [_assistant("a", None)],
     ],
-    ids=["empty", "user-last", "no-calls", "empty-id", "missing-id"],
+    ids=["empty", "user-last", "no-calls", "empty-id", "one-missing"],
 )
-def test_no_ids_are_given_when_any_is_missing(previous):
+def test_no_ids_are_given_when_only_some_calls_have_one(previous):
     assert _previous_tool_call_ids(previous) is None
+
+
+def test_a_turn_whose_calls_have_no_ids_gives_an_empty_list():
+    """Qwen4's format writes no call IDs, so a parsed turn's calls have none."""
+    previous = [{"role": "assistant", "content": "", "tool_calls": [{"type": "function"}] * 2}]
+    assert _previous_tool_call_ids(previous) == []
 
 
 def test_a_renderer_that_sorts_by_call_id_gets_the_ids():
@@ -66,3 +72,9 @@ def test_other_renderers_get_no_ids():
     inner = _Recording(supports_ids=False)
     PrimeRenderer(inner).bridge([1], [2], NEW, previous_messages=[_assistant("a", "b")])
     assert "previous_tool_call_ids" not in inner.options
+
+
+def test_a_renderer_that_sorts_by_call_id_gets_an_empty_list_for_a_turn_without_ids():
+    inner = _Recording(supports_ids=True)
+    PrimeRenderer(inner).bridge([1], [2], NEW, previous_messages=[_assistant(None, None)])
+    assert inner.options["previous_tool_call_ids"] == []

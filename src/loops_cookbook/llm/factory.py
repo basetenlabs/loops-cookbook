@@ -58,6 +58,7 @@ COOKBOOK_RENDERERS: dict[str, str] = {
     "Qwen/Qwen3.6-35B-A3B": _QWEN36,
     "Qwen/Qwen3.8-27B": _QWEN38,
     "Qwen/Qwen4-35B-A3B": _QWEN4,
+    "Qwen/Qwen4-35B-A3B-FP8": _QWEN4,
     "deepseek-ai/DeepSeek-V4.1-Flash": _DEEPSEEK_V41,
     "deepseek-ai/DeepSeek-V4.1-Flash-1017": _DEEPSEEK_V41_1017,
 }

@@ -1,17 +1,21 @@
-"""Qwen4 image parts follow their placeholders when tool results arrive out of call order.
+"""Qwen4 tool results with images, rendered in full and bridged.
 
 Prime's Qwen4 renderer sorts consecutive tool results into call order. Its ``mm_items``
-hold processed pixels, so the cookbook's Qwen4 renderer reports the image parts in the
-order Prime emitted them. These tests run against the real tokenizer and image
-processor at Prime's pin.
+hold processed pixels, so the adapter pairs placeholders with image parts in the order
+from ``renderers.base.render_order``. Qwen4's format writes no call IDs, so a parsed
+turn with several calls must still bridge. These tests run against the real tokenizer
+and image processor at Prime's pin.
 """
 
 from __future__ import annotations
 
 import pytest
+from renderers.configs import Qwen4RendererConfig
+from renderers.qwen4 import Qwen4Renderer
 from support.images import lettered_png
 
 from loops_cookbook.llm.factory import create_renderer
+from loops_cookbook.llm.prime import PrimeRenderer
 
 from .conftest import QWEN4_MODEL, QWEN4_REVISION, pinned_tokenizer
 
@@ -44,8 +48,12 @@ def qwen4_tokenizer():
     return pinned_tokenizer(QWEN4_MODEL, QWEN4_REVISION, "LOOPS_QWEN_TOKENIZER_CACHE")
 
 
-@pytest.fixture
-def renderer(qwen4_tokenizer):
+@pytest.fixture(params=["cookbook", "prime"])
+def renderer(request, qwen4_tokenizer):
+    """The cookbook's Qwen4 renderer, and Prime's own, which the adapter also orders."""
+    if request.param == "prime":
+        config = Qwen4RendererConfig(enable_thinking=False)
+        return PrimeRenderer(Qwen4Renderer(qwen4_tokenizer, config))
     return create_renderer(
         QWEN4_MODEL, tokenizer=qwen4_tokenizer, chat_template_kwargs={"enable_thinking": False}
     )
@@ -100,3 +108,29 @@ def test_bridged_reversed_tool_results_match_a_full_render(renderer, qwen4_token
     assert bridged.ids == full.ids
     assert _images(bridged) == _images(full)
     assert [data for _, data in _images(bridged)] == [SMALL, WIDE]
+
+
+def test_a_parsed_turn_with_several_calls_bridges_to_a_full_render(renderer, qwen4_tokenizer):
+    """Parsed Qwen4 calls carry no IDs, so the results keep the order given."""
+    first = renderer.render(BASE, TOOLS)
+    completion = tuple(qwen4_tokenizer.encode(COMPLETION))
+    native = renderer.parse(first.ids, completion, TOOLS).native_message
+    assert native is not None
+    assert [call.get("id") for call in native["tool_calls"]] == [None, None]
+    # A gateway names the calls for the agent; the parsed turn still has no IDs.
+    results = [_result("call_1", WIDE, "second"), _result("call_0", SMALL, "first")]
+
+    bridged = renderer.bridge(
+        first.ids,
+        completion,
+        results,
+        TOOLS,
+        previous_messages=[*BASE, native],
+        previous_prompt_input=first.prompt_input,
+    )
+
+    assert bridged is not None
+    full = renderer.render([*BASE, native, *results], TOOLS)
+    assert bridged.ids == full.ids
+    assert _images(bridged) == _images(full)
+    assert [data for _, data in _images(bridged)] == [WIDE, SMALL]  # the order given
