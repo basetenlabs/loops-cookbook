@@ -9,6 +9,7 @@ from typing import Any
 import renderers
 from baseten.loops.models import EncodedTextChunk, ModelInput
 
+from loops_cookbook.evidence import token_array
 from loops_cookbook.llm.images import (
     image_bytes,
     image_parts,
@@ -223,7 +224,7 @@ class PrimeRenderer:
             call_ids = _previous_tool_call_ids(previous_messages)
             if call_ids is not None:
                 options["previous_tool_call_ids"] = call_ids
-        previous_input = previous_prompt_input or ModelInput.from_ints(list(prompt_ids))
+        previous_input = previous_prompt_input or ModelInput.from_ints(token_array(prompt_ids))
         # Prime takes lists, so this call is the one place the bridge expands the prefix.
         result = _call(
             self._renderer.bridge_to_next_turn,
@@ -244,7 +245,7 @@ class PrimeRenderer:
         ]
         order = _bridged_order(self._renderer, messages, call_ids)
         images = [image_bytes(part) for part in _rendered_image_parts(result, messages, order)]
-        prefix = previous_input.append(EncodedTextChunk(tokens=list(completion_ids)))
+        prefix = previous_input.append(EncodedTextChunk(tokens=token_array(completion_ids)))
         extension = model_input_from_placeholders(ids[prior:], tail, images)
         return RenderedPrompt(ids, ModelInput(chunks=[*prefix.chunks, *extension.chunks]))
 

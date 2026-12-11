@@ -318,7 +318,7 @@ def _answered_calls(messages: Sequence[object], index: int) -> list[ToolCall] | 
 class TokenExample(Record):
     """One sequence in the tokens contract, tokenized for the trained model with its targets marked."""
 
-    input_ids: list[Annotated[StrictInt, Field(ge=0)]] = Field(min_length=2)
+    input_ids: list[Annotated[StrictInt, Field(ge=0, le=2**32 - 1)]] = Field(min_length=2)
     weights: list[Flag]
     metadata: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
 

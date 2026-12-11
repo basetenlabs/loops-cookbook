@@ -5,6 +5,7 @@ import base64
 import json
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from baseten.loops.models import EncodedTextChunk, ImageChunk, ModelInput, SamplingParams
 from PIL import Image
@@ -15,7 +16,7 @@ from support.images import png
 from support.leases import direct_llm, lease
 from support.unit_rest import jpeg
 
-from loops_cookbook.evidence import TrajectoryError
+from loops_cookbook.evidence import TokenSpan, TrajectoryError
 from loops_cookbook.llm.images import image_bytes, image_placeholders, model_input_from_placeholders
 from loops_cookbook.llm.prime import PrimeRenderer
 from loops_cookbook.llm.rendering import ParsedReply, RenderedPrompt, RenderingError
@@ -52,6 +53,14 @@ def test_adjacent_and_edge_images_have_no_empty_text_chunks():
     assert model_input_from_placeholders((1,), [], []).chunks[0].tokens.tolist() == [1]
 
 
+def test_text_chunks_of_a_span_are_copied_from_its_array_not_from_ints():
+    ids = TokenSpan((1, 2, PAD, PAD, PAD, 3))
+    built = model_input_from_placeholders(ids, [(2, 3)], [(PNG, "png")])
+    text = [chunk for chunk in built.chunks if isinstance(chunk, EncodedTextChunk)]
+    assert [chunk.tokens.dtype for chunk in text] == [np.uint32, np.uint32]
+    assert [chunk.tokens.tolist() for chunk in text] == [[1, 2], [3]]
+
+
 @pytest.mark.parametrize(
     "placeholders,images,match",
     [
@@ -64,6 +73,17 @@ def test_adjacent_and_edge_images_have_no_empty_text_chunks():
 def test_placeholder_mismatches_are_rendering_errors(placeholders, images, match):
     with pytest.raises(RenderingError, match=match):
         model_input_from_placeholders((1, PAD, PAD, 2), placeholders, images)
+
+
+def test_object_prompt_tokens_keep_their_python_integer_values():
+    ids = np.array([5, 6, 7], dtype=object)
+    assert model_input_from_placeholders(ids, [], []).to_ints() == [5, 6, 7]
+
+
+def test_masked_prompt_tokens_cannot_enter_an_image_model_input():
+    masked = np.ma.MaskedArray([5, 999, 7], mask=[False, True, False])
+    with pytest.raises(TypeError, match="token IDs"):
+        model_input_from_placeholders(masked, [], [])
 
 
 def test_image_bytes_pass_png_and_jpeg_through_and_reencode_everything_else():
