@@ -45,6 +45,8 @@ class StartAdmission(Protocol):
     """The pipeline's start rule, consulted when an attempt is admitted.
 
     ``order`` places a group among the others. A lower order is dispatched earlier.
+    Whoever changes an input of ``target`` or ``order`` calls ``RunCapacity.notify``,
+    because the broker serves its queue only when an admission input changes.
     """
 
     def target(self, group_id: str) -> int: ...
@@ -263,12 +265,12 @@ class AttemptCapacity:
         if state.hook is None:
             raise state.violate("admit() called while neither sample() nor grade() runs")
         state._exclude(1)  # pyright: ignore[reportPrivateUsage]
-        self._broker.notify()
+        self._broker._pressure_changed()  # pyright: ignore[reportPrivateUsage]
         try:
             await self._broker._admit(state)  # pyright: ignore[reportPrivateUsage]
         finally:
             state._exclude(-1)  # pyright: ignore[reportPrivateUsage]
-            self._broker.notify()
+            self._broker._pressure_changed()  # pyright: ignore[reportPrivateUsage]
 
 
 class RunCapacity:
@@ -325,13 +327,13 @@ class RunCapacity:
         """
         permits = self._permits[Phase.VERIFICATION]
         self._group_waiting += 1
-        self.notify()
+        self._pressure_changed()
         try:
             await permits.acquire()
         finally:
             self._group_waiting -= 1
         self._group_holding += 1
-        self.notify()
+        self._pressure_changed()
         hold = GroupHold()
         try:
             yield hold
@@ -339,11 +341,15 @@ class RunCapacity:
             if not hold.kept:
                 self._group_holding -= 1
                 permits.release()
-                self.notify()
+                self._pressure_changed()
 
     def notify(self) -> None:
-        """React to a change in pressure or admission inputs by admitting whoever now fits."""
+        """React to a change in admission inputs by admitting whoever now fits."""
         self._serve()
+        self._on_change()
+
+    def _pressure_changed(self) -> None:
+        """Report a change that frees no start admission place and changes no target."""
         self._on_change()
 
     async def _admit(self, state: AttemptPhases) -> None:
@@ -417,7 +423,7 @@ class RunCapacity:
         state._exclude(1)  # pyright: ignore[reportPrivateUsage]
         reserved = False
         acquired = False
-        self.notify()
+        self._pressure_changed()
         try:
             if phase is Phase.SAMPLING:
                 if not state.admitted:
@@ -449,7 +455,7 @@ class RunCapacity:
         if phase is Phase.SAMPLING:
             state.sampling_entered = True
             state.open_sampling()
-        self.notify()
+        self._pressure_changed()
         state.changed.set()
 
     def _exit(self, hold: _Hold) -> None:
@@ -461,7 +467,10 @@ class RunCapacity:
             state.close_sampling()
             self._active.discard(state.identity.attempt_id)
         state._exclude(-1)  # pyright: ignore[reportPrivateUsage]
-        self.notify()
+        if phase is Phase.SAMPLING:
+            self.notify()
+        else:
+            self._pressure_changed()
         state.changed.set()
 
     def admitted(self, state: AttemptPhases) -> bool:

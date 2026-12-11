@@ -15,6 +15,7 @@ from typing import Any
 
 from baseten.loops.models import EncodedTextChunk, ImageChunk, ModelInput
 
+from loops_cookbook.evidence import token_array
 from loops_cookbook.llm.rendering import Message, RenderingError
 
 Placeholder = tuple[int, int]
@@ -163,11 +164,11 @@ def model_input_from_placeholders(
         if offset < cursor or length < 1 or offset + length > len(ids):
             raise RenderingError("image placeholder ranges must be ordered and within the prompt")
         if offset > cursor:
-            chunks.append(EncodedTextChunk(tokens=list(ids[cursor:offset])))
+            chunks.append(EncodedTextChunk(tokens=token_array(ids[cursor:offset])))
         chunks.append(ImageChunk(data=data, format=fmt, expected_tokens=length))
         cursor = offset + length
     if cursor < len(ids):
-        chunks.append(EncodedTextChunk(tokens=list(ids[cursor:])))
+        chunks.append(EncodedTextChunk(tokens=token_array(ids[cursor:])))
     return ModelInput(chunks=chunks)
 
 

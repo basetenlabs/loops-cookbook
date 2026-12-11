@@ -92,6 +92,7 @@ INVALID_TOKENS = {
     ),
     "no target": ({"input_ids": [1, 2], "weights": [0, 0]}, "no token is a target"),
     "a negative token": ({"input_ids": [1, -2], "weights": [0, 1]}, "input_ids"),
+    "a token past uint32": ({"input_ids": [1, 2**32], "weights": [0, 1]}, "input_ids.1"),
     "a boolean token": ({"input_ids": [1, True], "weights": [0, 1]}, "input_ids.1"),
     "a float token": ({"input_ids": [1, 2.0], "weights": [0, 1]}, "input_ids.1"),
     "a string token": ({"input_ids": [1, "2"], "weights": [0, 1]}, "input_ids.1"),

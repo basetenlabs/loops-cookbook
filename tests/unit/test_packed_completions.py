@@ -7,6 +7,7 @@ import math
 import pickle
 import struct
 import tracemalloc
+from array import array
 from dataclasses import fields, replace
 from hashlib import sha256
 
@@ -16,7 +17,15 @@ from support.fakes import ScriptedSampler
 from support.leases import direct_llm
 from support.unit_rest import ChainRenderer, captured_chain
 
-from loops_cookbook.evidence import Logprobs, Sample, TokenSpan, TrajectoryError
+from loops_cookbook.evidence import (
+    Logprobs,
+    PromptChunks,
+    Sample,
+    TokenSpan,
+    TrajectoryError,
+    compact_logprobs,
+    compact_sampled_logprobs,
+)
 from loops_cookbook.rl.grpo import build_rows
 from loops_cookbook.rl.metrics import trajectory_metrics
 from loops_cookbook.rl.run import sample_record
@@ -79,6 +88,37 @@ def test_only_exact_floats_become_logprobs(bad):
         Logprobs(bad)
 
 
+# --- a value the wire validated packs in one copy --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        [-0.5, -1.25],
+        (-0.5, -1.25),
+        array("d", (-0.5, -1.25)),
+    ],
+    ids=["list", "tuple", "array"],
+)
+def test_a_validated_completion_packs_its_logprobs_the_way_the_strict_path_does(source):
+    """The wire validated this value, so the seam skips the per-entry check, not the buffer."""
+    packed = compact_sampled_logprobs(source)
+    assert type(packed) is Logprobs and packed == (-0.5, -1.25)
+    assert compact_logprobs(source) == (-0.5, -1.25)
+
+
+@pytest.mark.parametrize("source", [["-0.5", -1.25], [None, -1.25]], ids=["string", "none"])
+def test_a_validated_completion_a_buffer_cannot_hold_stays_a_tuple(source):
+    kept = compact_sampled_logprobs(source)
+    assert type(kept) is tuple and kept == tuple(source)
+
+
+def test_a_validated_completion_packs_an_int_as_the_wire_would():
+    """``List[float]`` holds only floats, because pydantic makes an int a float first."""
+    packed = compact_sampled_logprobs([0, -1.5])
+    assert type(packed) is Logprobs and packed == (0.0, -1.5)
+
+
 # --- a sample packs what it can and validates exactly as before -------------------------
 
 
@@ -107,6 +147,30 @@ def test_what_does_not_pack_stays_the_tuple_it_was_and_is_judged_as_before():
         make_sample("s", (1,), (2, 3), (-0.5,))
     with pytest.raises(TrajectoryError, match="prompt and completion"):
         make_sample("s", (1,), (), ())
+
+
+def _packed_sample(logprobs):
+    """A sample as the sampler's lease builds it: the packed types, never tuples."""
+    return Sample(
+        sample_id="s",
+        producer="main",
+        conversation_id="main",
+        trainable=True,
+        prompt_ids=TokenSpan((1,)),
+        completion_ids=TokenSpan((2, 3)),
+        logprobs=logprobs,
+        policy_version=0,
+        prompt_chunks=PromptChunks((1,)),
+        stop_reason="stop",
+    )
+
+
+@pytest.mark.parametrize("bad", [math.nan, -math.inf, math.inf])
+def test_a_packed_completion_refuses_a_logprob_that_is_not_finite(bad):
+    """A packed completion is read as one array, and a value that is not a number is refused."""
+    with pytest.raises(TrajectoryError, match="finite"):
+        _packed_sample(Logprobs((-0.5, bad)))
+    assert _packed_sample(Logprobs((-0.5, -1.25))).logprobs == (-0.5, -1.25)
 
 
 # --- captured evidence: the sampler's values, and everything read from them -------------

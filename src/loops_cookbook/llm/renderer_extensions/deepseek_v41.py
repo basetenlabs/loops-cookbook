@@ -39,7 +39,6 @@ from renderers.base import (
     MultiModalData,
     ParsedResponse,
     ParsedToolCall,
-    PlaceholderRange,
     RenderedTokens,
     ToolCallParseStatus,
     extract_message_tool_names,
@@ -47,6 +46,7 @@ from renderers.base import (
 )
 from renderers.tagged import DEEPSEEK_V4_GRAMMAR, TaggedGrammar
 
+from loops_cookbook.llm.renderer_extensions.placeholders import placeholder_runs
 from loops_cookbook.llm.renderer_extensions.tagged import scan_tagged_response
 
 Variant = Literal["v4.1", "1017"]
@@ -299,22 +299,9 @@ def _tool_calls(calls: Sequence[Mapping[str, Any]]) -> str:
     return f"\n\n<{_CALLS}>\n" + "\n".join(invokes) + f"\n</{_CALLS}>"
 
 
-def _runs(ids: Sequence[int], token: int) -> list[PlaceholderRange]:
-    runs, at = [], 0
-    while at < len(ids):
-        if ids[at] == token:
-            start = at
-            while at < len(ids) and ids[at] == token:
-                at += 1
-            runs.append(PlaceholderRange(offset=start, length=at - start))
-        else:
-            at += 1
-    return runs
-
-
 def _images(ids: Sequence[int], token: int, new: Sequence[Mapping[str, Any]]):
     """Report every image run, with the parts of the ``new`` images, which come last."""
-    ranges = _runs(ids, token)
+    ranges = placeholder_runs(ids, token)
     if len(ranges) < len(new):
         raise ValueError(f"rendered {len(new)} images but found {len(ranges)} image runs")
     if not ranges:

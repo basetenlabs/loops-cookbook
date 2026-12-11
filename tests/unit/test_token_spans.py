@@ -10,13 +10,20 @@ from array import array
 from dataclasses import replace
 from hashlib import sha256
 
+import numpy as np
 import pytest
 from support.builders import make_rollout, make_sample
 from support.fakes import ScriptedSampler
 from support.leases import direct_llm
 from support.unit_rest import ChainRenderer, captured_chain
 
-from loops_cookbook.evidence import TokenBuffers, TokenSpan, TrajectoryError
+from loops_cookbook.evidence import (
+    TokenBuffers,
+    TokenSpan,
+    TrajectoryError,
+    compact_ids,
+    compact_sampled_ids,
+)
 from loops_cookbook.llm.rendering import ParsedReply, RenderedPrompt, RenderingError
 from loops_cookbook.rl.grpo import build_rows
 from loops_cookbook.rl.run import sample_record
@@ -79,6 +86,39 @@ def test_a_span_owns_its_tokens_whatever_it_was_built_from():
     source[0] = 9
     source.append(8)
     assert span == (5, 6, 7) and key[(5, 6, 7)] == "kept" and hash(span) == hash((5, 6, 7))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        [5, 6, 7],
+        (5, 6, 7),
+        array("I", (5, 6, 7)),
+    ],
+    ids=["list", "tuple", "array"],
+)
+def test_a_validated_completion_packs_the_way_the_strict_path_does(source):
+    """The wire validated this value, so the seam skips the per-int check, not the buffer."""
+    packed = compact_sampled_ids(source)
+    assert type(packed) is TokenSpan and packed == (5, 6, 7)
+    assert packed == compact_ids(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [[5, 6.0], [-1, 6], [2**32 + 1, 6], [5, "6"]],
+    ids=["float", "negative", "too large", "string"],
+)
+def test_a_validated_completion_a_buffer_cannot_hold_stays_a_tuple(source):
+    kept = compact_sampled_ids(source)
+    assert type(kept) is tuple and kept == tuple(source)
+
+
+@pytest.mark.parametrize("source", [[5, True], [5, np.int64(6)]], ids=["bool", "numpy scalar"])
+def test_a_validated_completion_packs_an_int_like_as_its_value(source):
+    """The wire value cannot hold one: pydantic turns every entry into a plain int."""
+    packed = compact_sampled_ids(source)
+    assert type(packed) is TokenSpan and packed == (5, 1 if source[1] is True else 6)
 
 
 def test_a_span_indexes_slices_and_concatenates_as_a_tuple_does():
@@ -295,6 +335,8 @@ def test_a_rendered_prompt_holds_its_ids_at_four_bytes_a_token():
     assert rendered.ids == values and hash(rendered.ids) == hash(values)
     assert rendered.ids[10:20] == values[10:20] and list(rendered.ids) == list(values)
     assert rendered.prompt_input.to_ints() == list(values)
+    (chunk,) = rendered.prompt_input.chunks  # built from the span's array, not ints
+    assert chunk.tokens.dtype == np.uint32 and chunk.tokens.tolist() == list(values)
     buffer = _buffer(rendered.ids)
     assert buffer.itemsize == 4 and len(buffer) == len(values)
     assert RenderedPrompt(rendered.ids, rendered.prompt_input).ids is rendered.ids

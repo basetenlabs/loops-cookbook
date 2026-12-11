@@ -26,7 +26,7 @@ from baseten.loops.models import (
     TensorData,
 )
 
-from loops_cookbook.evidence import PromptChunk
+from loops_cookbook.evidence import PromptChunk, packed_token_array
 from loops_cookbook.llm.rendering import (
     Message,
     RenderedConversation,
@@ -198,7 +198,7 @@ def supervise(row: Row, renderer: TrainingRenderer | None, *, max_seq_len: int) 
         sequence = SupervisedSequence(
             row.name,
             example.input_ids,
-            ModelInput.from_ints(list(example.input_ids)),
+            ModelInput.from_ints(packed_token_array(example.input_ids)),
             tuple(bool(weight) for weight in example.weights),
         )
         if sequence.length > max_seq_len:
@@ -304,7 +304,9 @@ def _written_after(
         written = (*written, *_terminator(renderer, messages, tools, stops))
         end = len(written)
     ids = (*prompt.ids, *written[:end])
-    model_input = prompt.prompt_input.append(EncodedTextChunk(tokens=list(written[:end])))
+    model_input = prompt.prompt_input.append(
+        EncodedTextChunk(tokens=packed_token_array(written[:end]))
+    )
     trained = (*(False for _ in prompt.ids), *(True for _ in written[:end]))
     return SupervisedSequence(row.name, ids, model_input, trained)
 

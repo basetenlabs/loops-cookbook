@@ -22,6 +22,7 @@ from loops_cookbook.evidence import (
     TokenBuffers,
     TokenSpan,
     TrajectoryError,
+    packed_token_array,
     token_array,
 )
 from loops_cookbook.llm.prime import PrimeRenderer
@@ -341,9 +342,10 @@ async def test_a_re_rendered_conversation_holds_each_prompt_in_a_few_bytes_a_tok
         [0, 2**32 - 1],
         np.array([0, 2**32 - 1], np.uint64),
         np.array([0, 7], np.int8),
+        np.array([0, 7], dtype=object),
         [],
     ],
-    ids=["list", "uint64", "int8", "empty"],
+    ids=["list", "uint64", "int8", "object ints", "empty"],
 )
 def test_token_ids_in_range_keep_their_values(ids):
     tokens = token_array(ids)
@@ -360,12 +362,37 @@ def test_token_ids_in_range_keep_their_values(ids):
         (np.array([2**32], np.uint64), ValueError),
         ([1.5], TypeError),
         (np.array([2.0]), TypeError),
+        (np.array([-1], dtype=object), ValueError),
+        (np.array([2**32], dtype=object), ValueError),
+        (np.array([1.0], dtype=object), TypeError),
+        (np.array([True], dtype=object), TypeError),
+        (np.array([np.int64(1)], dtype=object), TypeError),
     ],
-    ids=["negative", "too large", "negative int64", "too large uint64", "fraction", "float"],
+    ids=[
+        "negative",
+        "too large",
+        "negative int64",
+        "too large uint64",
+        "fraction",
+        "float",
+        "negative object int",
+        "too large object int",
+        "object float",
+        "object bool",
+        "object numpy int",
+    ],
 )
 def test_a_token_id_outside_uint32_is_refused_not_wrapped(ids, error):
     with pytest.raises(error):
         token_array(ids)
+
+
+def test_a_masked_token_array_is_rejected_instead_of_exposing_its_fill_values():
+    masked = np.ma.MaskedArray([5, 999, 7], mask=[False, True, False])
+    with pytest.raises(TypeError, match="token IDs"):
+        token_array(masked)
+    with pytest.raises(TypeError, match="token IDs"):
+        packed_token_array(masked)
 
 
 @pytest.mark.parametrize(
@@ -378,3 +405,43 @@ def test_token_ids_that_are_not_one_dimensional_are_refused_not_flattened(ids):
         token_array(ids)
     with pytest.raises(ValueError, match="one-dimensional"):
         PromptChunks([4]).model_input(ids)
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [[0, 2**32 - 1], (0, 7), TokenSpan((0, 7)), np.array([0, 7], dtype=object)],
+    ids=["list", "tuple", "span", "object ints"],
+)
+def test_a_proved_sequence_packs_the_way_token_array_reads_it(ids):
+    """The row or the tokenizer already proved these are tokens, so the copy is the check."""
+    packed = packed_token_array(ids)
+    assert packed.dtype == np.uint32 and packed.tolist() == list(ids)
+    assert packed.tolist() == token_array(ids).tolist()
+
+
+@pytest.mark.parametrize(
+    ("ids", "error"),
+    [
+        ([-1], ValueError),
+        ([2**32], ValueError),
+        ([1.5], TypeError),
+        (np.array([-1], dtype=object), ValueError),
+        (np.array([2**32], dtype=object), ValueError),
+        (np.array([1.0], dtype=object), TypeError),
+        (np.array([True], dtype=object), TypeError),
+        (np.array([np.int64(1)], dtype=object), TypeError),
+    ],
+    ids=[
+        "negative",
+        "too large",
+        "fraction",
+        "negative object int",
+        "too large object int",
+        "object float",
+        "object bool",
+        "object numpy int",
+    ],
+)
+def test_a_proved_sequence_still_refuses_a_value_that_is_not_a_token(ids, error):
+    with pytest.raises(error, match="token IDs must be"):
+        packed_token_array(ids)
