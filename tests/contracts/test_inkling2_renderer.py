@@ -505,3 +505,40 @@ def test_an_untyped_image_part_renders_as_a_typed_one(inkling2_tokenizer, method
     untyped = getattr(built, method)(conversation({"image": WIDE}), TOOLS)
     assert untyped.ids == typed.ids
     assert chunks(untyped) == chunks(typed) == [(image_tokens(333, 217), WIDE)]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"reasoning_effort": 1.0},
+        {"reasoning_effort": True},
+        {"reasoning_effort": -0.1},
+        {"reasoning_effort": "extreme"},
+        {"enable_thinking": True},
+    ],
+    ids=["above 0.99", "a boolean", "below 0", "an unknown name", "an unknown option"],
+)
+def test_a_template_option_the_template_refuses_is_refused_when_built(inkling2_tokenizer, options):
+    with pytest.raises(ValueError):
+        create_renderer(INKLING2_MODEL, tokenizer=inkling2_tokenizer, chat_template_kwargs=options)
+
+
+@pytest.mark.parametrize(
+    "part",
+    [{"output": "a.txt"}, {"type": "text", "output": "a.txt"}],
+    ids=["untyped", "typed text"],
+)
+def test_a_text_part_without_text_is_refused_not_dropped(inkling2_tokenizer, part):
+    """The template writes such a part as empty text, so its content would be lost."""
+    messages = copy.deepcopy(CONVERSATIONS["a tool cycle"])
+    messages[3]["content"] = [part]
+    with pytest.raises(RenderingError):
+        renderer(inkling2_tokenizer).render(messages, TOOLS)
+
+
+def test_a_conversation_the_template_refuses_is_a_rendering_error(inkling2_tokenizer):
+    """The template's own refusals reach the caller as a RenderingError."""
+    messages = copy.deepcopy(CONVERSATIONS["a tool cycle"])
+    messages[2]["name"] = "write"  # The template requires the name of its call, bash.
+    with pytest.raises(RenderingError):
+        renderer(inkling2_tokenizer).render(messages, TOOLS)

@@ -8,6 +8,7 @@ from typing import Any
 
 import renderers
 from baseten.loops.models import EncodedTextChunk, ModelInput
+from jinja2 import TemplateError
 from renderers.inkling import InklingRenderer
 from renderers.inkling2 import Inkling2Renderer
 
@@ -397,7 +398,8 @@ def _call(method, *args, **kwargs):
         return method(*args, **kwargs)
     except RenderingError:
         raise
-    except (ValueError, TypeError, OSError) as error:
+    except (ValueError, TypeError, OSError, TemplateError) as error:
+        # A chat template refuses a conversation it cannot write with a TemplateError.
         summary = str(error)
         if len(summary) > 200:
             summary = summary[:200] + "..."

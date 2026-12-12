@@ -25,10 +25,11 @@ import hashlib
 import io
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import renderers
 from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field
 from renderers.base import MultiModalData, PlaceholderRange, RenderedTokens
 from renderers.configs import Inkling2RendererConfig
 from renderers.default import DefaultRenderer
@@ -49,10 +50,29 @@ def image_tokens(width: int, height: int) -> int:
     return math.ceil(width / PATCH) * math.ceil(height / PATCH)
 
 
+class Inkling2Options(BaseModel):
+    """The template options that ``renderer_chat_template_kwargs`` may set.
+
+    The template reads only ``reasoning_effort``: one of its named efforts, or a number
+    from 0 to 0.99. It refuses any other value when it renders, so the renderer refuses
+    it when it is built.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    reasoning_effort: (
+        Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+        | Annotated[float, Field(ge=0.0, le=0.99)]
+        | None
+    ) = None
+
+
 def renderer(tokenizer, chat_template_kwargs):
     """Build the renderer for Inkling 2, which the cookbook selects for it."""
+    options = Inkling2Options(**dict(chat_template_kwargs))
     prime = renderers.create_renderer(
-        tokenizer, Inkling2RendererConfig(), chat_template_kwargs=dict(chat_template_kwargs)
+        tokenizer,
+        Inkling2RendererConfig(),
+        chat_template_kwargs=options.model_dump(exclude_none=True),
     )
     return PrimeRenderer(Inkling2ImageRenderer(tokenizer, prime.config))
 
@@ -76,6 +96,13 @@ class Inkling2ImageRenderer(Inkling2Renderer):
             content = message.get("content")
             for part in content if isinstance(content, list) else ():
                 kind, _ = _classify_part(part)
+                if (
+                    kind == "text"
+                    and isinstance(part, Mapping)
+                    and not isinstance(part.get("text"), str)
+                ):
+                    # The template writes such a part as empty text, dropping it.
+                    raise ValueError("Inkling 2 takes a text part only with a string text")
                 if kind == "image" and message.get("role") not in _IMAGE_ROLES:
                     raise ValueError("Inkling 2 takes images in user and tool messages only")
                 if kind not in ("text", "image"):
