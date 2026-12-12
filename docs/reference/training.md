@@ -623,9 +623,8 @@ action token contributes to the optimizer update.
   `score_centered_cispo` adds CISPO's clipped weight to it; with
   `clip_low_threshold = 0` and `clip_high_threshold = 2` it is TIS with score centering.
   `score_centered_gspo` centers a sequence-level ratio. Set `longest_response_tokens`
-  to your `max_tokens` if responses get near it, otherwise to roughly your longest
-  response. A value far above your real responses turns the loss into
-  `score_centered_reinforce`. It needs `capture_top_k`.
+  to roughly your longest response. A value far above your real responses turns the
+  loss into `score_centered_reinforce`. It needs `capture_top_k`.
 - `custom` runs your own loss through Loops' `forward_backward_custom`. In
   `[training.custom_loss]`, name a `factory` as `module:callable` and give its
   `config`. A module beside the config is importable. The cookbook hands `config` to
