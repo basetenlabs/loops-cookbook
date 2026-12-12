@@ -1,5 +1,6 @@
 """The renderer check's image tasks: pictures reach the model, and only reading them scores."""
 
+import asyncio
 import io
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ import pytest
 from episode import IMAGE_TOOLS, TOOLS, TURN_COST, CheckTask, RendererCheckEpisode, picture
 from PIL import Image
 from renderers.base import ParsedToolCall
-from support.harness import Renderer
+from support.harness import Renderer, Sampler
 
 from loops_cookbook.llm.rendering import ParsedReply
 
@@ -56,6 +57,28 @@ def scripted(monkeypatch):
 def task(**fields):
     base = {"id": "t", "name": "t", "files": {"app.py": APP}, "expected_files": {"app.py": APP}}
     return base | fields
+
+
+async def test_a_rollout_that_times_out_after_solving_scores_by_its_turns(
+    make, scripted, monkeypatch
+):
+    """Its turns are counted as they are sampled, not only when the episode ends."""
+    scripted(use("read_file", {"path": "app.py"}), use("set_setting", {"key": "port", "value": 1}))
+    sample = Sampler.sample_async
+
+    async def third_hangs(self, prompt, **kwargs):
+        if self.calls == 2:
+            await asyncio.sleep(60)
+        return await sample(self, prompt, **kwargs)
+
+    monkeypatch.setattr(Sampler, "sample_async", third_hangs)
+    value = task(instruction="Set port to 1.", expected_settings={"port": 1})
+    built = await make(
+        episode=RendererCheckEpisode, sandbox=False, tasks=(value,), options={"max_turns": 4}
+    )
+    result = await built.rig.rollout("g-r1", built.task)
+    await built.rig.driver.drain()
+    assert result.reward == pytest.approx(1.0 - TURN_COST)
 
 
 @pytest.mark.parametrize("line", TASKS.read_text().splitlines())

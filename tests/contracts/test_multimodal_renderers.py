@@ -303,9 +303,12 @@ class Subject:
 def subject(request) -> Subject:
     model = MODELS[request.param]
     tokenizer = pinned_tokenizer(model.name, model.revision, model.cache)
-    return Subject(
-        model, tokenizer, _processor(model), create_renderer(model.name, tokenizer=tokenizer)
-    )
+    processor = _processor(model)
+    renderer = create_renderer(model.name, tokenizer=tokenizer)
+    if model.processor == "auto":
+        # The renderer would load the processor by name, unpinned. Give it the pinned one.
+        renderer._renderer._processor = processor
+    return Subject(model, tokenizer, processor, renderer)
 
 
 def chunks(rendered) -> list[ImageChunk]:

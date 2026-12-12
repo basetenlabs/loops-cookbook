@@ -428,9 +428,10 @@ between calls, so the client reads it again on every turn. A URL whose content c
 would also defeat the bridge.
 
 Images render in user and tool messages, directly in the content list. GLM-5.3 also
-renders images in system and assistant messages, and inside bundled tool `output`
-entries, which are described below. The Qwen and DeepSeek-V4.1 renderers reject
-images in both of those places. Text-only renderers reject image parts instead of dropping them. Video and audio
+renders images in system messages, and inside bundled tool `output` entries, which are
+described below. The Qwen and DeepSeek-V4.1 renderers reject images in both of those
+places. Every renderer rejects an image in an assistant message, because a model writes
+text. Text-only renderers reject image parts instead of dropping them. Video and audio
 parts are rejected everywhere.
 
 GLM-5.3 also accepts its template's bundled tool shape. That is one tool message whose

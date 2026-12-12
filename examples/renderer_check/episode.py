@@ -230,6 +230,8 @@ class RendererCheckEpisode(Episode[CheckTask, CheckOptions]):
                 reply = await conversation.generate(messages=messages, tools=tools)
             except ContextWindowExceeded:
                 return self.ended("context_overflow", turn - 1)
+            # Kept here too, so a rollout that times out later is graded by its turns.
+            self.turns = turn
             if reply.truncated:
                 return self.ended("truncated", turn)
             if reply.native_message is None:
