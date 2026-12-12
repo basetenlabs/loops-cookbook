@@ -12,6 +12,12 @@ The template escapes every piece of caller text, so no text spells ``<|``. The r
 text is therefore tokenized in one pass, as the template's text is, and each control
 token in it is one the template wrote.
 
+The template also takes tool namespaces, written as
+``{"type": "namespace", "name": "shell", "tools": [<function tools>]}``. It declares a
+namespace's function ``run`` as ``shell.run``, and the model calls it by that name. A
+parsed call keeps that name, as vLLM's Muse tool parser does, and its arguments are
+typed by ``run``'s parameters.
+
 The template defaults ``current_date`` to today. This renderer fixes it when it is
 built, so set it in ``renderer_chat_template_kwargs`` to keep a run's prompts the same
 across restarts. An empty ``current_date`` leaves the date out, as the template does.
@@ -35,7 +41,6 @@ from renderers.base import (
     ToolCallParseStatus,
     extract_message_tool_names,
 )
-from renderers.parsing import _extract_tool_names
 
 from loops_cookbook.llm.prime import PrimeRenderer
 from loops_cookbook.llm.renderer_extensions.arguments import read_argument, tool_parameters
@@ -138,6 +143,10 @@ class MuseSparkRenderer:
 
     reads_calls_whole = True  # a block is read whole or reported, never in part
     is_multimodal = False  # renderers.base.is_multimodal honours this.
+    renders_tool_namespaces = True  # the template declares a namespace's functions
+    # vLLM's Muse reasoning parser never starts a structured output's grammar on an
+    # answer to the user, so the sampler would leave the answer unconstrained.
+    supports_structured_outputs = False
 
     def __init__(self, tokenizer, config: MuseSparkRendererConfig | None = None):
         self._tokenizer = tokenizer
@@ -635,20 +644,37 @@ def _tool_call(recipient, body, tools):
     name = html.unescape(invoke.group(1))
     if not name:
         return ParsedToolCall(raw=body, status=ToolCallParseStatus.MISSING_NAME)
-    names = _extract_tool_names(tools)
+    functions = _functions(tools)
     head, dot, tail = name.partition(".")
-    if dot and head == tail and names and head in names and name not in names:
+    if dot and head == tail and head in functions and name not in functions:
         # The template's examples name calls "tool.function", so for a tool without
         # a namespace "bash.bash" can only mean bash. Nothing else is renamed, so
         # "bash.command" stays unknown.
         name = head
-    schemas, root = tool_parameters(tools).get(name, ({}, {}))
+    schemas, root = functions.get(name, ({}, {}))
     arguments = {key: read_argument(text, schemas.get(key), root=root) for key, text in parameters}
     status = ToolCallParseStatus.OK
-    if names is not None and name not in names:
+    if tools and name not in functions:
         # Read whole, so its message stands; the status says the tool is undeclared.
         status = ToolCallParseStatus.UNKNOWN_TOOL
     return ParsedToolCall(raw=body, name=name, arguments=arguments, status=status)
+
+
+def _functions(tools):
+    """Return each declared function's parameters by the name the template declares it by.
+
+    That name is the function's own for a flat tool, and ``shell.run`` for the function
+    ``run`` of the namespace ``shell``. A namespace itself is not a function, so the
+    model cannot call it.
+    """
+    functions = {}
+    for tool in tools or ():
+        if tool.get("type") == "namespace":
+            for name, parameters in tool_parameters(tool.get("tools")).items():
+                functions[f"{tool['name']}.{name}"] = parameters
+        else:
+            functions.update(tool_parameters([tool]))
+    return functions
 
 
 def _parameters_of(text):

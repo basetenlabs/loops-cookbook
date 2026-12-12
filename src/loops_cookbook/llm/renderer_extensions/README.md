@@ -106,6 +106,13 @@ text. A message to any other recipient is one tool call, written as
 `<atem:function_calls>`. The template's examples name calls `tool.function`, so for a
 tool without a namespace the parser reads a doubled name such as `bash.bash` as `bash`.
 
+The template also takes tool namespaces, such as
+`{"type": "namespace", "name": "shell", "tools": [<function tools>]}`. It declares the
+namespace's function `run` as `shell.run`, and the model calls it by that name. The
+parser keeps the name `shell.run`, as vLLM's Muse tool parser does, and types the
+arguments by `run`'s parameters. A call to a function outside its namespace, such as
+`run` alone, is an unknown tool.
+
 The parser reads arguments as the template wrote them, using `arguments.py`. The
 template writes a string or a number as it is, and a boolean, null, list or object as
 JSON. Text that no declared type can read stays the text. The parser reports a call message
@@ -133,6 +140,11 @@ The cookbook selects this renderer for Muse Spark Open NVFP4 by the tokenizer's 
 `cutoff_date`, `current_date` and `deferred_render_mode`. Any other key is refused. The
 template sets `current_date` to today by default. The renderer fixes that date when it
 is built, so set it to keep the prompt the same across restarts.
+
+The renderer sets `supports_structured_outputs = False`, so the client refuses a
+generation with `structured_outputs` or a JSON `response_format`. vLLM's Muse reasoning
+parser never starts a structured output's grammar on an answer to the user, so the
+sampler would leave the answer unconstrained.
 
 `tests/contracts/test_muse_spark_rendering.py` renders hundreds of random conversations,
 which reach every branch of the template, and compares the tokens and the sampled mask

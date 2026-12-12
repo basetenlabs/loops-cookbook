@@ -716,6 +716,14 @@ class Conversation:
             else SamplingParams(**kwargs)
         )
         params.stop = _effective_stop(params.stop, renderer.stop_sequences)
+        if (
+            params.structured_outputs is not None
+            and getattr(renderer, "supports_structured_outputs", True) is False
+        ):
+            raise UnsupportedContextError(
+                "this model's sampler does not enforce structured outputs on its answers, so "
+                "a request with structured_outputs or a JSON response_format is refused"
+            )
         self._busy = True
         try:
             # Refuse before canonical() decodes data URIs or loads paths and URLs.
