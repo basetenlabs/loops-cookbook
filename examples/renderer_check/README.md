@@ -39,13 +39,36 @@ otherwise; each ends after two updates or thirty groups without variance.
 
 The report reads the run's transcripts and prints, per tool and argument, the status
 of every call with whether its native message was kept, how each argument arrived
-(verbatim, stripped, changed, or typed), and the reward per task. A good run shows
+(verbatim, stripped, changed, or typed), and the share of rollouts that solved each task. A good run shows
 every string `verbatim`, every typed value `typed <kind>`, `unknown_tool` calls with
 `kept=True`, and no `STRIPPED`, `CHANGED`, `DROPPED` or `MISMATCH` lines. Its bridge
 line counts the rollouts whose turns did not all continue from the sampled tokens,
 token for token. A good run that trained shows `0 rollouts forked`. Only rollouts that
 trained are checked. A group whose rollouts all scored the same is not trained, so a
-run that trained no step checks no turn.
+solved task scores 1 less 0.01 for each turn after the first. Rollouts that solve a task
+in different numbers of turns then differ, and the run trains even when every rollout
+solves its task.
 
 To check another renderer, copy a config, change `base_model` and the
 `renderer_chat_template_kwargs` the model takes, and run it.
+
+## Images
+
+Each multimodal model also has an image config, `<model>_images.toml`, which runs the
+tasks in `image_tasks.jsonl`. They set `has_images = true` and the episode's `images`
+option. That offers a `view_image` tool, whose result holds a picture file as an image,
+and attaches a picture to some instructions. Each picture is text drawn on an image with
+odd sides, which fits no model's patch grid, and the answer is only in the pictures. So a task scores
+only when the model read them, through a prompt and through a tool result.
+
+Half the tasks are easy: one short picture. The rest need the model to pick values out
+of a dense picture, copy a line of code exactly, or follow pictures that name other
+pictures.
+
+    uv sync --extra vision
+    uv run loops run examples/renderer_check/glm53_flash_images.toml
+    uv run python examples/renderer_check/report.py runs/renderer-check/<run dir>
+
+The report then counts the images sent, by the role of the message that held them, and
+the turns that added an image after an earlier turn. Its bridge line covers those
+turns, so a good run shows images in tool messages and `0 rollouts forked`.

@@ -18,14 +18,21 @@ stripped ``old`` fails the call, and the model sees that in the result. ``grade(
 compares the whole of the files, settings and tags with the task's expected state, byte
 for byte and type for type. The episode records what each call looked like from the agent's side so
 ``report.py`` can tabulate a run.
+
+With the ``images`` option, a task can hold pictures: text drawn on an image at a size
+that fits no model's patch grid. ``view_image`` returns a picture file as an image in the
+tool result, and a task can attach a picture to its instruction. The answer is only in
+the pictures, so a task scores only when the model read them.
 """
 
 from __future__ import annotations
 
+import io
 import json
 from collections.abc import Mapping
 from typing import Literal
 
+from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from loops_cookbook.episodes import Episode, Grading, Sampling, Task
@@ -40,6 +47,7 @@ SYSTEM_PROMPT = (
     "once. Keep every change minimal. When the task is done, reply with one short "
     "sentence and no tool call."
 )
+TURN_COST = 0.01
 DELETE_HINT = " There is also delete_file(path), which removes a file."
 
 
@@ -55,14 +63,26 @@ class CheckTask(Strict):
     expected_settings: dict[str, JsonValue] = {}
     expected_tags: dict[str, list[str]] = {}
     mention_delete: bool = False
+    pictures: dict[str, str] = {}
+    """Picture files for ``view_image``: each name's text, drawn on an image."""
+    attached: str | None = None
+    """Text drawn on a picture attached to the instruction."""
 
 
 class CheckOptions(Strict):
     max_turns: int = Field(ge=1)
+    images: bool = False
+    """Offer ``view_image`` and send each task's pictures. The model must take images."""
 
 
 class ReadFile(Strict):
     """Read a file and see its whole content."""
+
+    path: str
+
+
+class ViewImage(Strict):
+    """See a picture file."""
 
     path: str
 
@@ -135,6 +155,30 @@ TOOLS: list[ToolSchema] = [
     {"name": name, "description": model.__doc__ or "", "parameters": model.model_json_schema()}
     for name, model in DECLARED.items()
 ]
+IMAGE_TOOLS: list[ToolSchema] = [
+    {
+        "name": "view_image",
+        "description": ViewImage.__doc__ or "",
+        "parameters": ViewImage.model_json_schema(),
+    },
+    *TOOLS,
+]
+IMAGE_HINT = " Use view_image to see a picture file."
+
+
+def picture(text: str) -> bytes:
+    """Draw ``text``, one or more lines, on a PNG with odd sides.
+
+    Every model's patch is an even number of pixels, so an odd side fits no patch grid.
+    """
+    font = ImageFont.load_default(size=32)
+    blank = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    left, top, right, bottom = blank.multiline_textbbox((0, 0), text, font=font)
+    image = Image.new("RGB", ((right - left + 37) | 1, (bottom - top + 29) | 1), "white")
+    ImageDraw.Draw(image).multiline_text((18 - left, 14 - top), text, fill="black", font=font)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
 
 
 def _kind(value: object) -> str:
@@ -162,17 +206,28 @@ class RendererCheckEpisode(Episode[CheckTask, CheckOptions]):
         self.settings: dict[str, JsonValue] = {}
         self.tags: dict[str, list[str]] = {}
         self.calls: list[dict[str, JsonValue]] = []
+        self.turns = 0
 
     async def run(self, sample: Sampling) -> Mapping[str, JsonValue]:
         conversation = sample.model.conversation()
-        system = SYSTEM_PROMPT + (DELETE_HINT if self.task.value.mention_delete else "")
+        task = self.task.value
+        images = self.options.images
+        system = SYSTEM_PROMPT + (DELETE_HINT if task.mention_delete else "")
+        system += IMAGE_HINT if images else ""
+        instruction: object = task.instruction
+        if images and task.attached is not None:
+            instruction = [
+                {"type": "text", "text": task.instruction},
+                {"type": "image", "image": picture(task.attached)},
+            ]
         messages: list[Message] = [
             {"role": "system", "content": system},
-            {"role": "user", "content": self.task.value.instruction},
+            {"role": "user", "content": instruction},
         ]
+        tools = IMAGE_TOOLS if images else TOOLS
         for turn in range(1, self.options.max_turns + 1):
             try:
-                reply = await conversation.generate(messages=messages, tools=TOOLS)
+                reply = await conversation.generate(messages=messages, tools=tools)
             except ContextWindowExceeded:
                 return self.ended("context_overflow", turn - 1)
             if reply.truncated:
@@ -188,12 +243,18 @@ class RendererCheckEpisode(Episode[CheckTask, CheckOptions]):
                 result = self.call(call.name or "", call.arguments)
                 record["tool_error"] = "error" in result
                 self.calls.append(record)
+                content: object = json.dumps(result)
+                if isinstance(shown := result.get("picture"), str):
+                    content = [
+                        {"type": "image", "image": picture(shown)},
+                        {"type": "text", "text": json.dumps({"shown": result["path"]})},
+                    ]
                 messages.append(
                     {
                         "role": "tool",
                         "tool_call_id": call.id or "",
                         "name": call.name or "",
-                        "content": json.dumps(result),
+                        "content": content,
                     }
                 )
         return self.ended("max_turns", self.options.max_turns)
@@ -217,10 +278,13 @@ class RendererCheckEpisode(Episode[CheckTask, CheckOptions]):
         }
 
     def ended(self, reason: str, turns: int) -> dict[str, JsonValue]:
+        self.turns = turns
         return {"termination_reason": reason, "turns": turns, "calls": self.calls}
 
     def call(self, name: str, arguments: object) -> dict[str, JsonValue]:
         model = DECLARED.get(name)
+        if name == "view_image" and self.options.images:
+            model = ViewImage
         if model is None:
             return {"error": f"there is no tool {name!r}"}
         try:
@@ -229,6 +293,10 @@ class RendererCheckEpisode(Episode[CheckTask, CheckOptions]):
             first = error.errors()[0]
             where = ".".join(str(part) for part in first["loc"])
             return {"error": f"bad arguments for {name}: {where}: {first['msg']}"}
+        if isinstance(args, ViewImage):
+            if args.path not in self.task.value.pictures:
+                return {"error": f"no such picture: {args.path}"}
+            return {"path": args.path, "picture": self.task.value.pictures[args.path]}
         if isinstance(args, ReadFile):
             if args.path not in self.files:
                 return {"error": f"no such file: {args.path}"}
@@ -269,11 +337,14 @@ class RendererCheckEpisode(Episode[CheckTask, CheckOptions]):
     async def grade(self, grading: Grading) -> float:
         # The whole of each store must equal the task's expected state: a file left in
         # place, a setting never set, or an extra tag all fail. Settings compare as JSON
-        # so that 3 and "3", or true and 1, stay distinct.
+        # so that 3 and "3", or true and 1, stay distinct. A solved task loses 0.01 per
+        # turn after the first, so rollouts of a group that all solve it still differ,
+        # the group trains, and the bridge check has turns to cover.
         task = self.task.value
-        return float(
+        solved = (
             self.files == task.expected_files
             and json.dumps(self.settings, sort_keys=True)
             == json.dumps(task.expected_settings, sort_keys=True)
             and self.tags == task.expected_tags
         )
+        return 1.0 - TURN_COST * max(self.turns - 1, 0) if solved else 0.0

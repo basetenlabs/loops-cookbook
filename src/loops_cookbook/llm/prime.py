@@ -350,9 +350,23 @@ def check_messages(messages: Sequence[Message], *, tool_output_images: bool = Fa
 
     ``tool_output_images`` allows image parts inside a tool message's bundled
     ``output`` entries, for renderers that render them.
+
+    An image in an assistant message is refused. A model writes text, so such an image
+    is a mistake in the history, and some templates would write it among the tokens
+    that train as sampled.
     """
     result = deepcopy([dict(message) for message in messages])
     for message in result:
+        content = message.get("content")
+        if (
+            message.get("role") == "assistant"
+            and isinstance(content, list)
+            and any(isinstance(part, dict) and is_image_part(part) for part in content)
+        ):
+            raise UnsupportedContextError(
+                "an assistant message holds an image. A model writes text, so put images "
+                "in user and tool messages."
+            )
         _check_content(
             message.get("content"),
             tool=message.get("role") == "tool",
