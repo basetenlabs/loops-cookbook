@@ -276,7 +276,7 @@ def recorded(chain: Sequence[Sample]) -> bool:
 
 
 def trains_with_scores(rollout: Rollout) -> bool:
-    """Return whether score-centered REINFORCE can train on any of a rollout's rows.
+    """Return whether a score-centered loss can train on any of a rollout's rows.
 
     The loss reads the sampler's record of every generation in a row, so a row with an
     unrecorded generation can't train. A rollout with no row left is a baseline only,
@@ -294,7 +294,7 @@ def trains_with_scores(rollout: Rollout) -> bool:
 def with_score_centering_inputs(
     row: TrainingRow, chain: Sequence[Sample], *, kl_weights: bool
 ) -> TrainingRow:
-    """Add what score-centered REINFORCE reads to the row that ``chain`` built.
+    """Add what a score-centered loss reads to the row that ``chain`` built.
 
     The trainer checks the logprobs at every sampled target against the sampler's
     record, including the targets of generations that don't train. So each of the

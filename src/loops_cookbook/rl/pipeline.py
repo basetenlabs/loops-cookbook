@@ -795,7 +795,7 @@ class Pipeline:
         if len(set(rewards)) == 1:
             return Discard.NO_VARIANCE
         # Rollouts whose agent discarded every generation count in the baseline, but
-        # they train nothing. So do rollouts that score-centered REINFORCE can't train,
+        # they train nothing. So do rollouts that a score-centered loss can't train,
         # because the sampler didn't record their generations. The group needs a
         # member that trains with an advantage. This baseline is computed exactly as
         # grpo.advantages computes it.
@@ -808,7 +808,7 @@ class Pipeline:
                 logger.warning(
                     "Group %s can't train, because the sampler didn't record the "
                     "generations of any member with an advantage, and "
-                    "score_centered_reinforce needs those records. It is dropped as %s.",
+                    "score-centered losses need those records. It is dropped as %s.",
                     group.group_id,
                     Discard.NOTHING_TO_TRAIN.value,
                 )

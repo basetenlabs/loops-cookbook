@@ -370,7 +370,7 @@ class Trainer(LoopsTrainer):
                 if training.score_centered and not training.router_replay and replay_refused:
                     raise RoutesRequired(
                         "this model's trainer replays expert routes for "
-                        "score_centered_reinforce. Set [training] router_replay = true."
+                        "score-centered losses. Set [training] router_replay = true."
                     ) from error
                 raise
             check_token_normalization(result.metrics, averaged)

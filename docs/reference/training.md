@@ -599,7 +599,7 @@ trainable sample. The cookbook computes the group-centered advantages the same w
 whatever the loss. [Loss aggregation](#loss-aggregation) then controls how much each
 action token contributes to the optimizer update.
 
-- `cispo`, `importance_sampling`, `ppo`, `dro` and `dppo` are Loops' policy losses.
+- `cispo`, `mis`, `importance_sampling`, `ppo`, `dro` and `dppo` are Loops' policy losses.
   Each one runs over the recipe's datums as they are. The cookbook hands
   `loss_fn_config` to Loops unchanged, and a key you leave unset keeps Loops' default:
 
@@ -607,9 +607,12 @@ action token contributes to the optimizer update.
   | --- | --- |
   | `importance_sampling` | It takes no keys. The loss is `−ratio · advantage`. |
   | `ppo`, `cispo` | `clip_low_threshold` (0.8) and `clip_high_threshold` (1.2). The ratio is clipped to [low, high]. |
+  | `mis` | `mask_low_threshold` (0.2) and `mask_high_threshold` (2). A token whose ratio is outside [low, high] gets no weight. |
   | `dro` | `beta` (0.05) is the weight of the `log_ratio²` penalty. |
   | `dppo` | `dppo_mask_high` (0.2), `dppo_mask_low` (0.2), `adv_tau` (1.0) and `kl_tau` (0.001). |
   | `score_centered_reinforce` | `kl_coeff` (0) is the weight of a KL penalty. `kl_estimator` ("k1") is the only estimator Loops supports. |
+  | `score_centered_cispo` | The `score_centered_reinforce` keys, plus `clip_low_threshold` (0.8) and `clip_high_threshold` (1.2), which clip each token's weight. |
+  | `score_centered_gspo` | The `score_centered_reinforce` keys, plus `longest_response_tokens` (required), `clip_low_threshold` (0.9997), `clip_high_threshold` (1.0004), `dual_clip_threshold` (3) and `widen` (1). |
 
   `loops check` holds each key to the bounds that the Loops trainer applies. It also
   refuses a key that the loss doesn't take, which the trainer would otherwise ignore.
@@ -618,6 +621,13 @@ action token contributes to the optimizer update.
 - `score_centered_reinforce` is Loops' score-centered REINFORCE loss. It reads what the
   sampler captured for every generation, which `[training.score_centering]` sets.
   [Score-centered REINFORCE](#score-centered-reinforce) explains it.
+  `score_centered_cispo` adds CISPO's clipped weight to it. With
+  `clip_low_threshold = 0` and `clip_high_threshold = 2` it is truncated importance
+  sampling (TIS) with score centering.
+  `score_centered_gspo` gives a whole response one weight, and drops the tokens that
+  come after that weight leaves a narrow band. Set `longest_response_tokens` to
+  roughly your longest response. If you set it far above your real responses, the
+  loss behaves like `score_centered_reinforce`. This loss needs `capture_top_k`.
 - `custom` runs your own loss through Loops' `forward_backward_custom`. In
   `[training.custom_loss]`, name a `factory` as `module:callable` and give its
   `config`. A module beside the config is importable. The cookbook hands `config` to
@@ -863,7 +873,7 @@ rows are recorded or submitted.
   every built-in `forward_backward` call states which reduction it wants, through
   `skip_token_normalization`.
 - `fixed_budget` and `task_mean` keep Loops' sum and multiply the advantages by
-  `1 / D`. This works because the `importance_sampling`, `ppo` and `cispo` losses are
+  `1 / D`. This works because the `importance_sampling`, `ppo`, `cispo` and `mis` losses are
   linear in positively scaled advantages. For `fixed_budget`, `D` is the denominator in
   the table above. For `task_mean`, `D` is the number of groups in the update times the
   group's `T_g`, so it differs from group to group.
@@ -874,7 +884,7 @@ preparation. Splitting the rows for transport never changes the counts used for 
 reduction. Before submission, the cookbook rejects any scaling that would change which
 tokens have nonzero float32 advantages, or that would produce non-finite advantages.
 
-`fixed_budget` and `task_mean` work with `importance_sampling`, `ppo` and `cispo`. The
+`fixed_budget` and `task_mean` work with `importance_sampling`, `ppo`, `cispo` and `mis`. The
 `dro` and `dppo` losses have penalty terms that scaling the advantages wouldn't
 reweight. So they take `sum` or `token_mean`, which divide the whole loss, penalty terms
 included. A custom loss receives the original advantages and reduces them inside its own

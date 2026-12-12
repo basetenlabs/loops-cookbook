@@ -622,7 +622,7 @@ async def test_a_group_without_any_recorded_row_to_train_is_unusable(rl_run, cap
     outcome = await asyncio.wait_for(run.execute(), timeout=5)
     assert outcome.status == "aborted" and not trainer.rows
     assert outcome.discards["nothing_to_train"] == 2 * run.config.training.group_size
-    assert "score_centered_reinforce needs those records" in caplog.text
+    assert "score-centered losses need those records" in caplog.text
 
 
 async def test_preflight_failure_closes_boundaries(rl_run):
