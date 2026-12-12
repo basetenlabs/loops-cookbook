@@ -620,11 +620,13 @@ action token contributes to the optimizer update.
 - `score_centered_reinforce` is Loops' score-centered REINFORCE loss. It reads what the
   sampler captured for every generation, which `[training.score_centering]` sets.
   [Score-centered REINFORCE](#score-centered-reinforce) explains it.
-  `score_centered_cispo` adds CISPO's clipped weight to it; with
-  `clip_low_threshold = 0` and `clip_high_threshold = 2` it is TIS with score centering.
-  `score_centered_gspo` centers a sequence-level ratio. Set `longest_response_tokens`
-  to roughly your longest response. A value far above your real responses turns the
-  loss into `score_centered_reinforce`. It needs `capture_top_k`.
+  `score_centered_cispo` adds CISPO's clipped weight to it. With
+  `clip_low_threshold = 0` and `clip_high_threshold = 2` it is truncated importance
+  sampling (TIS) with score centering.
+  `score_centered_gspo` gives a whole response one weight, and drops the tokens that
+  come after that weight leaves a narrow band. Set `longest_response_tokens` to
+  roughly your longest response. If you set it far above your real responses, the
+  loss behaves like `score_centered_reinforce`. This loss needs `capture_top_k`.
 - `custom` runs your own loss through Loops' `forward_backward_custom`. In
   `[training.custom_loss]`, name a `factory` as `module:callable` and give its
   `config`. A module beside the config is importable. The cookbook hands `config` to
