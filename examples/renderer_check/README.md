@@ -41,7 +41,11 @@ The report reads the run's transcripts and prints, per tool and argument, the st
 of every call with whether its native message was kept, how each argument arrived
 (verbatim, stripped, changed, or typed), and the reward per task. A good run shows
 every string `verbatim`, every typed value `typed <kind>`, `unknown_tool` calls with
-`kept=True`, and no `STRIPPED`, `CHANGED`, `DROPPED` or `MISMATCH` lines.
+`kept=True`, and no `STRIPPED`, `CHANGED`, `DROPPED` or `MISMATCH` lines. Its bridge
+line counts the rollouts whose turns did not all continue from the sampled tokens,
+token for token. A good run that trained shows `0 rollouts forked`. Only rollouts that
+trained are checked. A group whose rollouts all scored the same is not trained, so a
+run that trained no step checks no turn.
 
 To check another renderer, copy a config, change `base_model` and the
 `renderer_chat_template_kwargs` the model takes, and run it.

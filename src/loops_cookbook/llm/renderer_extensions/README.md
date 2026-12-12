@@ -271,6 +271,42 @@ the renderer keeps no state without images, which `POOLED_WITHOUT_IMAGES` relies
 placeholders when tool results arrive out of call order, and that a parsed turn with
 several calls bridges to the same tokens as a full render.
 
+## Inkling 2 (`inkling2.py`)
+
+Prime's Inkling 2 renderer matches the template for Inkling 2 Small, its MXFP8
+checkpoint and Inkling 2 Mini, which share one template and tokenizer. Its prompts come
+from the template itself, and it marks each message's tokens by rendering the message
+alone. Prime builds it on its generic `DefaultRenderer`, which the cookbook refuses from
+auto-detection, so the extension selects it by name.
+
+The template names a tool result without a `name` after every call with its
+`tool_call_id`, anywhere in the conversation. Prime's bridge sees only the new
+messages, so it declines such a result, and that turn renders in full. Give each tool
+result the `name` of its tool, as the cookbook's agents and its Chat Completions
+gateway do.
+
+The template writes message text as it is, so vLLM reads `<|end_message|>` in a message
+as the control token. Prime writes such text as ordinary tokens, so a served Inkling 2
+and training read it differently.
+
+Prime's renderer is text-only, but the model reads images in user and tool messages.
+The template writes an image as `<|content_image|><|unused_200054|><|end_message|>`, and
+the inference engine widens that one pad to one per 40-pixel patch,
+`ceil(width / 40) * ceil(height / 40)` of them, without resizing. So the extension
+subclasses Prime's renderer, lets it render the template's tokens, and widens each
+image's pad to that count, in a full render and in the bridge. An image elsewhere is
+refused, as the template refuses it.
+
+Prime's renderer encodes text that spells a control token with `split_special_tokens`
+on, and the rest with it off. transformers keeps that setting on the tokenizer, so two
+threads encoding at once can split a control token. A `RenderPool` keeps Inkling 2 and
+Inkling on the loop for that reason.
+
+`tests/contracts/test_inkling2_renderer.py` checks prompts at each reasoning effort,
+the training mask, parsed replies, rendering back and the bridge against the template.
+Its image tests compare prompts, training masks and bridges with the template's tokens,
+each pad widened as the engine widens it, and check each image's bytes and token count.
+
 ## Qwen3.5 tool-call parsing (`qwen35.py`)
 
 The Qwen3.5 extension is opt-in. It renders exactly as Prime's Qwen3.5 renderer does,

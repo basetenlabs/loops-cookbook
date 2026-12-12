@@ -8,6 +8,8 @@ from typing import Any
 
 import renderers
 from baseten.loops.models import EncodedTextChunk, ModelInput
+from renderers.inkling import InklingRenderer
+from renderers.inkling2 import Inkling2Renderer
 
 from loops_cookbook.llm.images import (
     image_bytes,
@@ -34,7 +36,6 @@ from loops_cookbook.llm.rendering import (
 POOLED_WITHOUT_IMAGES = frozenset(
     {
         "renderers.gemma4.Gemma4Renderer",
-        "renderers.inkling.InklingRenderer",
         "renderers.qwen35.Qwen35Renderer",
         "renderers.qwen3_vl.Qwen3VLRenderer",
         "loops_cookbook.llm.renderer_extensions.deepseek_v41.DeepSeekV41Renderer",
@@ -47,6 +48,13 @@ POOLED_WITHOUT_IMAGES = frozenset(
         "loops_cookbook.llm.renderer_extensions.qwen4.Qwen4ArgumentsRenderer",
     }
 )
+
+
+# These Prime renderers encode some text with split_special_tokens on and some with it
+# off. transformers keeps that setting on the tokenizer they share, so an encode on one
+# thread can run under another thread's setting and split a control token. A
+# RenderPool leaves them on the loop, with images or without.
+SPLITS_SPECIAL_TOKENS_PER_CALL = (InklingRenderer, Inkling2Renderer)
 
 
 class PrimeRenderer:
@@ -66,10 +74,15 @@ class PrimeRenderer:
         """Return whether several threads may render and bridge through this renderer at once.
 
         Prime's text renderers keep nothing between calls. Their tokenizer's encode is
-        safe to share while nothing turns on its truncation or padding, and no renderer
-        does. Prime's multimodal renderers cache images and load their processor on
-        first use, without a lock, so a ``RenderPool`` leaves them on the loop.
+        safe to share while nothing changes its truncation, padding or
+        ``split_special_tokens`` settings. The renderers in
+        ``SPLITS_SPECIAL_TOKENS_PER_CALL`` change ``split_special_tokens`` from one
+        encode to the next, so a ``RenderPool`` leaves them on the loop. Prime's
+        multimodal renderers cache images and load their processor on first use, without
+        a lock, so a ``RenderPool`` leaves them on the loop too.
         """
+        if isinstance(self._renderer, SPLITS_SPECIAL_TOKENS_PER_CALL):
+            return False
         return not renderers.base.is_multimodal(self._renderer)
 
     @property
