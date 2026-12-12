@@ -72,7 +72,9 @@ def test_generation_keywords_cover_the_sdk_sampling_fields():
         "reasoning_effort",
     }
     keywords = set(inspect.signature(Conversation.generate).parameters) - controls
-    assert keywords == set(SamplingParams.model_fields)
+    # A caller passes the readout fields in SamplingParams. generate does not take them as keywords.
+    readout_only = {"logprob_token_ids", "vllm_xargs"}
+    assert keywords == set(SamplingParams.model_fields) - readout_only
 
 
 async def test_the_run_supplies_sampling_policy_an_agent_did_not_state():
