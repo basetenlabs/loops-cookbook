@@ -122,17 +122,22 @@ def extension(tokenizer):
     )
 
 
-def turn(tokenizer, messages):
-    """The first assistant turn: its index, the prompt before it, the reply as the model
-    samples it (its own tokens, through the ``<|eot|>`` that ends it), and the full
-    conversation's tokens."""
-    at = next(i for i, m in enumerate(messages) if m["role"] == "assistant")
-    prompt = template(tokenizer, messages[:at])
-    full = template(tokenizer, messages)
+def sampled(tokenizer, prompt, full):
+    """The reply after ``prompt`` as the model samples it: its own tokens, through the
+    ``<|eot|>`` that ends it, without the next turn's ``<|start|>assistant``."""
     text, asked = tokenizer.decode(full), tokenizer.decode(prompt)
     assert text.startswith(asked)
     reply = text[len(asked) : text.index("<|eot|>", len(asked)) + len("<|eot|>")]
-    return at, prompt, tokenizer.encode(reply, add_special_tokens=False), full
+    return tokenizer.encode(reply, add_special_tokens=False)
+
+
+def turn(tokenizer, messages):
+    """The first assistant turn: its index, the prompt before it, the reply as the model
+    samples it, and the full conversation's tokens."""
+    at = next(i for i, m in enumerate(messages) if m["role"] == "assistant")
+    prompt = template(tokenizer, messages[:at])
+    full = template(tokenizer, messages)
+    return at, prompt, sampled(tokenizer, prompt, full), full
 
 
 @pytest.mark.parametrize("label", sorted(CONVERSATIONS))
@@ -186,13 +191,21 @@ def test_a_reused_call_id_names_its_results_after_the_last_call(tokenizer):
     built = extension(tokenizer)
     # In full, both results take the later call's name.
     assert list(built.render(messages, TOOLS).ids) == template(tokenizer, messages)
+    # The second call's turn as the model samples it, through its <|eot|>. The full
+    # render names the first result after it, so it is not an extension of the prompt.
     prompt = template(tokenizer, messages[:4])
-    reply = template(tokenizer, messages[:5])[len(prompt) :]
+    text = tokenizer.decode(template(tokenizer, messages[:5]))
+    start = text.rindex("<|start|>assistant", 0, len(text) - len("<|start|>assistant"))
+    start += len("<|start|>assistant")
+    reply = tokenizer.encode(
+        text[start : text.index("<|eot|>", start) + len("<|eot|>")], add_special_tokens=False
+    )
     bridged = built.bridge(prompt, reply, messages[5:], TOOLS, previous_messages=messages[:5])
     assert bridged is not None
+    assert list(bridged.ids)[: len(prompt) + len(reply)] == [*prompt, *reply]
     added = list(bridged.ids)[len(prompt) + len(reply) :]
     assert added == template(tokenizer, messages)[-len(added) :]
-    assert "<|start|>tool write<|message|>" in tokenizer.decode(added)
+    assert tokenizer.decode(added).startswith("<|start|>tool write<|message|>")
 
 
 def test_a_tool_name_the_template_escapes_parses_back(tokenizer):
@@ -207,7 +220,7 @@ def test_a_tool_name_the_template_escapes_parses_back(tokenizer):
         )
         for part in (messages[:1], messages)
     )
-    reply = full[len(prompt) :]
+    reply = sampled(tokenizer, prompt, full)
     assert "&amp;" in tokenizer.decode(reply)
     [parsed] = extension(tokenizer).parse(prompt, reply, tools).tool_calls
     assert (parsed.name, parsed.status.value) == ("a&b", "ok")
