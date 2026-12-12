@@ -31,6 +31,7 @@ _SUPER = f"{_EXTENSIONS}.nemotron:nano_super"
 _SUPER_VL = f"{_EXTENSIONS}.nemotron:super_vl"
 _MUSE_SPARK = f"{_EXTENSIONS}.muse_spark:renderer"
 _KIMI_K3 = f"{_EXTENSIONS}.kimi_k3:renderer"
+_INKLING2 = f"{_EXTENSIONS}.inkling2:renderer"
 _QWEN36 = f"{_EXTENSIONS}.qwen36:qwen36"
 _QWEN38 = f"{_EXTENSIONS}.qwen36:qwen38"
 _QWEN4 = f"{_EXTENSIONS}.qwen4:qwen4"
@@ -54,6 +55,9 @@ COOKBOOK_RENDERERS: dict[str, str] = {
     "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4": _SUPER_VL,
     "meta-models/Muse-Spark-Open-816B-A42B-NVFP4": _MUSE_SPARK,
     "moonshotai/Kimi-K3.1-Pro": _KIMI_K3,
+    "thinkingmachines/Inkling-2-Mini": _INKLING2,
+    "thinkingmachines/Inkling-2-Small": _INKLING2,
+    "thinkingmachines/Inkling-2-Small-MXFP8": _INKLING2,
     "Qwen/Qwen3.6-27B": _QWEN36,
     "Qwen/Qwen3.6-35B-A3B": _QWEN36,
     "Qwen/Qwen3.8-27B": _QWEN38,
