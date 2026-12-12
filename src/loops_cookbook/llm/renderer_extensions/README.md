@@ -90,9 +90,14 @@ each option.
 
 ## Muse Spark Open (`muse_spark.py`)
 
-Prime has no renderer for Muse Spark Open's format. The extension subclasses Prime's
-`DefaultRenderer`, so it renders prompts with the model's own chat template. It adds
-the two things a template can't do, a parser and a bridge.
+Prime has no renderer for Muse Spark Open's format. The extension is the cookbook's own
+renderer, written from the model's chat template at the pinned revision. It writes the
+template's text in Python and tokenizes it in one pass, as the template's text is
+tokenized. The template escapes every piece of caller text, so each control token in
+that text is one the template wrote. Each token belongs to the message that wrote it,
+and the tokens inside the template's generation tags are marked as sampled. Supervised
+training reads that mask. A render is one tokenizer call and keeps no state, so the
+renderer runs on a `RenderPool`'s threads and pickles for SFT's rendering workers.
 
 An assistant turn is a run of messages, each written as
 `<|start|>assistant to=<recipient><|message|>...`. The parser reads each message by its
@@ -114,17 +119,25 @@ a user, system or developer message. When it declines, the whole conversation is
 rendered again.
 
 The template writes each tool result under its tool's name, which it finds through the
-result's `tool_call_id`. Before the bridge runs, `prepare_extension` gives each result
-the name of the previous assistant turn's call with that ID. If that turn's calls
-didn't parse, they have no IDs. The bridge then names the result after the sampled
-call in the same position.
+result's `tool_call_id`, taking the last call with that ID in the conversation. Before
+the bridge runs, `prepare_extension` names each result the same way. A result whose
+ID matches no call is written under its ID, as the template writes it, and one with
+neither a name nor an ID declines the bridge.
+
+Text the model writes without a recipient is no message the template writes, so the
+parser reports it as a `malformed_structure` call. The reply then has no message, and
+the next turn extends its sampled tokens.
 
 The cookbook selects this renderer for Muse Spark Open NVFP4 by the tokenizer's name.
-The template sets `current_date` to today by default, so set it in
-`renderer_chat_template_kwargs`. Otherwise the system prompt changes during a run.
+`renderer_chat_template_kwargs` takes the template's options: `reasoning_effort`,
+`cutoff_date`, `current_date` and `deferred_render_mode`. Any other key is refused. The
+template sets `current_date` to today by default. The renderer fixes that date when it
+is built, so set it to keep the prompt the same across restarts.
 
-`tests/contracts/test_muse_spark_extension.py` pins the template. It compares prompts
-and the bridge with the Hugging Face template, and tests parsing. The repo is gated, so
+`tests/contracts/test_muse_spark_rendering.py` renders hundreds of random conversations,
+which reach every branch of the template, and compares the tokens and the sampled mask
+with the template's own. `tests/contracts/test_muse_spark_extension.py` pins the
+template, and compares the bridge with it and tests parsing. The repo is gated, so
 the tests skip unless `LOOPS_MUSE_TOKENIZER_CACHE` points at a hub cache that holds the
 pinned snapshot, or `LOOPS_DOWNLOAD_CONTRACT_MODELS=1` downloads it with an `HF_TOKEN`
 that has access.

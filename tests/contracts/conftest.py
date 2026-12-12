@@ -54,6 +54,17 @@ def _remote_code_tokenizer(repo: str, revision: str, variable: str):
     return tokenizer
 
 
+def _gated(error: BaseException) -> bool:
+    """Whether a download failed only because the repo is gated."""
+    from huggingface_hub.errors import GatedRepoError
+
+    while error is not None:
+        if isinstance(error, GatedRepoError):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
 def pinned_tokenizer(repo: str, revision: str, variable: str):
     """``repo`` at ``revision``: from the hub cache ``variable`` names, or downloaded when
     ``LOOPS_DOWNLOAD_CONTRACT_MODELS`` is set; otherwise the test skips."""
@@ -66,7 +77,12 @@ def pinned_tokenizer(repo: str, revision: str, variable: str):
         snapshot = pinned_snapshot(cache, repo, revision)
         tokenizer = AutoTokenizer.from_pretrained(snapshot, local_files_only=True)
     elif os.environ.get("LOOPS_DOWNLOAD_CONTRACT_MODELS"):
-        tokenizer = AutoTokenizer.from_pretrained(repo, revision=revision)
+        try:
+            tokenizer = AutoTokenizer.from_pretrained(repo, revision=revision)
+        except OSError as error:
+            if not _gated(error):
+                raise
+            pytest.skip(f"{repo} is gated, and this token cannot read it")
     else:
         pytest.skip(f"set {variable} or LOOPS_DOWNLOAD_CONTRACT_MODELS=1")
     tokenizer.name_or_path = repo  # lets an extension find the processor by name

@@ -102,6 +102,13 @@ def build(request, name, **chat_template_kwargs):
     elif name == "inkling2":
         tokenizer = request.getfixturevalue("inkling2_tokenizer")
         model, extension = tokenizer.name_or_path, None
+    elif name == "muse":
+        from .test_muse_spark_extension import MODEL, OPTIONS, REVISION
+
+        tokenizer = pinned_tokenizer(MODEL, REVISION, "LOOPS_MUSE_TOKENIZER_CACHE")
+        model, extension = MODEL, None
+        # The template defaults current_date to today, so a run pins it.
+        chat_template_kwargs = {"current_date": OPTIONS["current_date"], **chat_template_kwargs}
     else:
         tokenizer = request.getfixturevalue("nemotron_tokenizer")
         model, extension = tokenizer.name_or_path, None
@@ -112,7 +119,7 @@ def build(request, name, **chat_template_kwargs):
 
 
 @pytest.fixture(
-    params=["qwen", "glm", "nemotron", "deepseek-v4.1", "deepseek-1017", "kimi", "inkling2"]
+    params=["qwen", "glm", "nemotron", "deepseek-v4.1", "deepseek-1017", "kimi", "inkling2", "muse"]
 )
 def family(request):
     """``(name, renderer, tokenizer)`` for each supported model family."""
@@ -190,12 +197,13 @@ def test_a_context_only_turn_trains_nothing(family):
 
 
 def test_history_rendering_decides_whether_turns_train_together(family):
-    """GLM-5.3, Kimi K3.1 Pro and Inkling 2 keep reasoning in history, and DeepSeek-V4.1
-    keeps it when tools are declared, as here; Qwen3.6 and Nemotron drop it before the
-    latest user message, so their earlier turns each train as their own sequence."""
+    """GLM-5.3, Kimi K3.1 Pro, Inkling 2 and Muse Spark Open keep reasoning in history,
+    and DeepSeek-V4.1 keeps it when tools are declared, as here; Qwen3.6 and Nemotron
+    drop it before the latest user message, so their earlier turns each train as their
+    own sequence."""
     name, renderer, _ = family
     supervised = supervise(row(FOLLOW_UP), renderer, max_seq_len=8192)
-    together = name in ("glm", "kimi", "inkling2") or name.startswith("deepseek")
+    together = name in ("glm", "kimi", "inkling2", "muse") or name.startswith("deepseek")
     assert supervised.per_turn is not together
     assert len(supervised.sequences) == (1 if together else 3)
 
@@ -247,6 +255,8 @@ WITHOUT_REASONING = [
         ("kimi", {"thinking": False}, True),
         ("inkling2", {}, True),
         ("inkling2", {"reasoning_effort": "none"}, True),
+        ("muse", {}, True),
+        ("muse", {"reasoning_effort": "low"}, True),
     ],
 )
 def test_turns_without_reasoning_train_as_the_model_writes_them(request, name, options, trains):

@@ -120,10 +120,7 @@ MUSE = [
 def muse_tokenizer():
     from .test_muse_spark_extension import MODEL, REVISION
 
-    try:
-        return pinned_tokenizer(MODEL, REVISION, "LOOPS_MUSE_TOKENIZER_CACHE")
-    except OSError as error:  # a gated repo this token cannot read
-        pytest.skip(f"{MODEL} is not readable: {type(error).__name__}")
+    return pinned_tokenizer(MODEL, REVISION, "LOOPS_MUSE_TOKENIZER_CACHE")
 
 
 @pytest.mark.parametrize("seed", SEEDS)
