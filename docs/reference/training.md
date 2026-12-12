@@ -599,7 +599,7 @@ trainable sample. The cookbook computes the group-centered advantages the same w
 whatever the loss. [Loss aggregation](#loss-aggregation) then controls how much each
 action token contributes to the optimizer update.
 
-- `cispo`, `importance_sampling`, `ppo`, `dro` and `dppo` are Loops' policy losses.
+- `cispo`, `mis`, `importance_sampling`, `ppo`, `dro` and `dppo` are Loops' policy losses.
   Each one runs over the recipe's datums as they are. The cookbook hands
   `loss_fn_config` to Loops unchanged, and a key you leave unset keeps Loops' default:
 
@@ -607,6 +607,7 @@ action token contributes to the optimizer update.
   | --- | --- |
   | `importance_sampling` | It takes no keys. The loss is `−ratio · advantage`. |
   | `ppo`, `cispo` | `clip_low_threshold` (0.8) and `clip_high_threshold` (1.2). The ratio is clipped to [low, high]. |
+  | `mis` | `mask_low_threshold` (0.2) and `mask_high_threshold` (2). A token whose ratio is outside [low, high] gets no weight. |
   | `dro` | `beta` (0.05) is the weight of the `log_ratio²` penalty. |
   | `dppo` | `dppo_mask_high` (0.2), `dppo_mask_low` (0.2), `adv_tau` (1.0) and `kl_tau` (0.001). |
   | `score_centered_reinforce` | `kl_coeff` (0) is the weight of a KL penalty. `kl_estimator` ("k1") is the only estimator Loops supports. |
@@ -872,7 +873,7 @@ rows are recorded or submitted.
   every built-in `forward_backward` call states which reduction it wants, through
   `skip_token_normalization`.
 - `fixed_budget` and `task_mean` keep Loops' sum and multiply the advantages by
-  `1 / D`. This works because the `importance_sampling`, `ppo` and `cispo` losses are
+  `1 / D`. This works because the `importance_sampling`, `ppo`, `cispo` and `mis` losses are
   linear in positively scaled advantages. For `fixed_budget`, `D` is the denominator in
   the table above. For `task_mean`, `D` is the number of groups in the update times the
   group's `T_g`, so it differs from group to group.
@@ -883,7 +884,7 @@ preparation. Splitting the rows for transport never changes the counts used for 
 reduction. Before submission, the cookbook rejects any scaling that would change which
 tokens have nonzero float32 advantages, or that would produce non-finite advantages.
 
-`fixed_budget` and `task_mean` work with `importance_sampling`, `ppo` and `cispo`. The
+`fixed_budget` and `task_mean` work with `importance_sampling`, `ppo`, `cispo` and `mis`. The
 `dro` and `dppo` losses have penalty terms that scaling the advantages wouldn't
 reweight. So they take `sum` or `token_mean`, which divide the whole loss, penalty terms
 included. A custom loss receives the original advantages and reduces them inside its own

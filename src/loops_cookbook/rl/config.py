@@ -181,6 +181,23 @@ class SamplingSettings(_Section):
     )
 
 
+class MaskConfig(_Section):
+    """Settings for the MIS loss, which gives a token no weight when its ratio is outside [low, high]."""
+
+    mask_low_threshold: float = Field(
+        default=0.2, ge=0, description="The lowest importance ratio kept."
+    )
+    mask_high_threshold: float = Field(
+        default=2.0, ge=0, description="The highest importance ratio kept."
+    )
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.mask_high_threshold < self.mask_low_threshold:
+            raise ValueError("mask_high_threshold must be at least mask_low_threshold")
+        return self
+
+
 class ImportanceSamplingConfig(_Section):
     """The importance-sampling loss, ``-ratio * advantage``, which takes no settings."""
 
@@ -303,6 +320,7 @@ LOSS_FN_CONFIGS: dict[str, type[_Section]] = {
     "importance_sampling": ImportanceSamplingConfig,
     "ppo": ClipConfig,
     "cispo": ClipConfig,
+    "mis": MaskConfig,
     "dro": DROConfig,
     "dppo": DPPOConfig,
     "score_centered_reinforce": ScoreCenteredReinforceConfig,
@@ -417,6 +435,7 @@ class TrainingSettings(_TrainingSettings):
         "importance_sampling",
         "ppo",
         "cispo",
+        "mis",
         "dro",
         "dppo",
         "score_centered_reinforce",
@@ -598,10 +617,11 @@ class TrainingSettings(_TrainingSettings):
             "importance_sampling",
             "ppo",
             "cispo",
+            "mis",
         }:
             raise ValueError(
-                f"{self.loss_aggregation} applies only to importance_sampling, ppo and "
-                "cispo. dro and dppo have penalty terms that scaling the advantages "
+                f"{self.loss_aggregation} applies only to importance_sampling, ppo, cispo "
+                "and mis. dro and dppo have penalty terms that scaling the advantages "
                 "wouldn't reweight, so use sum or token_mean with them"
             )
         return self
