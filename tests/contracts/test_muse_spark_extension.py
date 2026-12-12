@@ -15,7 +15,7 @@ import random
 import pytest
 
 from loops_cookbook.llm.factory import create_renderer, describe
-from loops_cookbook.llm.rendering import RenderingError
+from loops_cookbook.llm.rendering import RenderingError, UnsupportedContextError
 
 from .conftest import pinned_tokenizer
 
@@ -109,9 +109,9 @@ CONVERSATIONS = {
 }
 
 
-def template(tokenizer, messages):
+def template(tokenizer, messages, tools=TOOLS):
     text = tokenizer.apply_chat_template(
-        messages, tools=TOOLS, tokenize=False, add_generation_prompt=True, **OPTIONS
+        messages, tools=tools, tokenize=False, add_generation_prompt=True, **OPTIONS
     )
     return tokenizer.encode(text, add_special_tokens=False)
 
@@ -131,12 +131,12 @@ def sampled(tokenizer, prompt, full):
     return tokenizer.encode(reply, add_special_tokens=False)
 
 
-def turn(tokenizer, messages):
+def turn(tokenizer, messages, tools=TOOLS):
     """The first assistant turn: its index, the prompt before it, the reply as the model
     samples it, and the full conversation's tokens."""
     at = next(i for i, m in enumerate(messages) if m["role"] == "assistant")
-    prompt = template(tokenizer, messages[:at])
-    full = template(tokenizer, messages)
+    prompt = template(tokenizer, messages[:at], tools)
+    full = template(tokenizer, messages, tools)
     return at, prompt, sampled(tokenizer, prompt, full), full
 
 
@@ -312,6 +312,11 @@ def test_reasoning_cut_off_is_reported_open(tokenizer):
     assert (parsed.content, parsed.tool_calls) == ("", ())
 
 
+def test_structured_outputs_are_not_offered(tokenizer):
+    """vLLM's Muse parser leaves answers unconstrained, so the client refuses a schema."""
+    assert extension(tokenizer).supports_structured_outputs is False
+
+
 def test_reasoning_left_open_before_an_answer_is_complete(tokenizer):
     prompt = template(tokenizer, [SYSTEM, TASK])
     reply = tokenizer.encode(
@@ -386,6 +391,166 @@ def test_a_doubled_tool_name_is_collapsed(tokenizer, written, name):
     assert (parsed.name, parsed.status.value) == (
         (name, "ok") if name else (written, "unknown_tool")
     )
+
+
+SHELL = {
+    "type": "namespace",
+    "name": "shell",
+    "description": "Commands in the sandbox.",
+    "tools": [BASH, WRITE["function"]],
+}
+NAMESPACED = [SHELL]
+
+
+def namespaced_turn(name):
+    """A tool cycle that calls ``bash`` of the namespace ``shell`` by ``name``."""
+    return [
+        SYSTEM,
+        TASK,
+        {
+            "role": "assistant",
+            "content": "",
+            "reasoning_content": "List the files.",
+            "tool_calls": [call(1, name, {"command": "ls", "timeout": 30})],
+        },
+        tool(1, "a.docx"),
+    ]
+
+
+def test_a_namespace_renders_as_the_template_renders_it(tokenizer):
+    """The template declares the namespace's functions as ``shell.bash`` and ``shell.write``."""
+    rendered = extension(tokenizer).render([SYSTEM, TASK], NAMESPACED)
+    assert list(rendered.ids) == template(tokenizer, [SYSTEM, TASK], NAMESPACED)
+    text = tokenizer.decode(list(rendered.ids))
+    assert '{"name": "shell.bash"' in text and '"shell.*"' in text
+
+
+def namespaced_reply(tokenizer, name, timeout="30"):
+    return tokenizer.encode(
+        f' to={name}<|message|><atem:function_calls>\n<atem:invoke name="{name}">\n'
+        f'<atem:parameter name="timeout">{timeout}</atem:parameter>\n</atem:invoke>\n'
+        "</atem:function_calls><|eot|>",
+        add_special_tokens=False,
+    )
+
+
+def test_a_namespaced_call_keeps_its_name_and_is_typed_by_its_function(tokenizer):
+    """The model calls ``shell.bash``, as the template declares it, and vLLM keeps that name."""
+    messages = namespaced_turn("shell.bash")
+    _, prompt, reply, _ = turn(tokenizer, messages, NAMESPACED)
+    assert ' to=shell.bash<|message|><atem:function_calls>\n<atem:invoke name="shell.bash">' in (
+        tokenizer.decode(reply)
+    )
+    parsed = extension(tokenizer).parse(prompt, reply, NAMESPACED)
+    [result] = parsed.tool_calls
+    # ``timeout`` is typed by bash's own schema, so it is the integer 30.
+    assert (result.name, result.arguments, result.status.value) == (
+        "shell.bash",
+        {"command": "ls", "timeout": 30},
+        "ok",
+    )
+    assert parsed.native_message is not None
+    assert parsed.native_message["tool_calls"][0]["function"]["name"] == "shell.bash"
+
+
+def test_each_namespace_types_its_own_function(tokenizer):
+    """Two namespaces may declare the same function, each with its own schema."""
+    loose = {
+        "type": "function",
+        "function": {
+            "name": "bash",
+            "parameters": {"type": "object", "properties": {"timeout": {"type": "string"}}},
+        },
+    }
+    tools = [SHELL, {"type": "namespace", "name": "sandbox", "tools": [loose]}]
+    built = extension(tokenizer)
+    prompt = built.render([SYSTEM, TASK], tools).ids
+    assert list(prompt) == template(tokenizer, [SYSTEM, TASK], tools)
+    typed = {}
+    for name in ("shell.bash", "sandbox.bash"):
+        [call] = built.parse(prompt, namespaced_reply(tokenizer, name), tools).tool_calls
+        assert (call.name, call.status.value) == (name, "ok")
+        typed[name] = call.arguments["timeout"]
+    assert typed == {"shell.bash": 30, "sandbox.bash": "30"}
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["shell.grep", "bash", "shell", "other.bash"],
+    ids=["undeclared in the namespace", "outside its namespace", "the namespace", "another"],
+)
+def test_a_namespaced_call_to_no_declared_function_is_unknown(tokenizer, written):
+    prompt = template(tokenizer, [SYSTEM, TASK], NAMESPACED)
+    reply = namespaced_reply(tokenizer, written)
+    [parsed] = extension(tokenizer).parse(prompt, reply, NAMESPACED).tool_calls
+    assert (parsed.name, parsed.arguments, parsed.status.value) == (
+        written,
+        {"timeout": "30"},
+        "unknown_tool",
+    )
+
+
+def test_a_namespaced_tool_cycle_renders_and_bridges_as_the_template_does(tokenizer):
+    """History names the call ``shell.bash``, and the template names its result the same."""
+    messages = namespaced_turn("shell.bash")
+    built = extension(tokenizer)
+    assert list(built.render(messages, NAMESPACED).ids) == template(tokenizer, messages, NAMESPACED)
+    at, prompt, reply, full = turn(tokenizer, messages, NAMESPACED)
+    bridged = built.bridge(
+        prompt, reply, messages[at + 1 :], NAMESPACED, previous_messages=messages[: at + 1]
+    )
+    assert bridged is not None
+    assert list(bridged.ids) == full
+
+
+def test_a_parsed_namespaced_call_renders_back_to_the_templates_turn(tokenizer):
+    messages = namespaced_turn("shell.bash")
+    at, prompt, reply, _ = turn(tokenizer, messages, NAMESPACED)
+    built = extension(tokenizer)
+    native = built.parse(prompt, reply, NAMESPACED).native_message
+    assert native is not None
+    # The gateway gives the call an ID, which the result names.
+    calls = [{"id": "c1", **c} for c in native["tool_calls"]]
+    history = [*messages[:at], {**native, "tool_calls": calls}, messages[-1]]
+    assert list(built.render(history, NAMESPACED).ids) == template(tokenizer, messages, NAMESPACED)
+
+
+@pytest.mark.parametrize(
+    ("member", "error"),
+    [
+        ({"type": "function", "function": {"description": "no name"}}, RenderingError),
+        ({"type": "namespace", "name": "inner", "tools": [BASH]}, UnsupportedContextError),
+        ({"type": "custom", "name": "grammar"}, UnsupportedContextError),
+        ({"type": "function", "function": {"name": ""}}, RenderingError),
+        ({"name": "", "parameters": {}}, RenderingError),
+        (BASH, RenderingError),
+    ],
+    ids=[
+        "a nameless function",
+        "a namespace",
+        "a custom tool",
+        "an empty name",
+        "an empty bare name",
+        "a name declared twice",
+    ],
+)
+def test_a_namespace_holds_only_named_function_tools(tokenizer, member, error):
+    namespace = {"type": "namespace", "name": "shell", "tools": [BASH, member]}
+    with pytest.raises(error):
+        extension(tokenizer).render([SYSTEM, TASK], [namespace])
+
+
+def test_a_user_message_with_a_timestamp_bridges_as_the_template_writes_it(tokenizer):
+    """The template writes the timestamp before the text, and so does the bridge."""
+    messages = CONVERSATIONS["after a final answer, another task"]
+    at, prompt, reply, _ = turn(tokenizer, messages)
+    later = {**messages[-1], "render_timestamp": True, "timestamp": "Mon 2026-10-26 09:00"}
+    history = [*messages[:-1], later]
+    built = extension(tokenizer)
+    bridged = built.bridge(prompt, reply, [later], TOOLS, previous_messages=messages[: at + 1])
+    assert bridged is not None
+    assert list(bridged.ids) == template(tokenizer, history)
+    assert list(built.render(history, TOOLS).ids) == template(tokenizer, history)
 
 
 # Below, the parser and the bridge on a stand-in: a public tokenizer given Muse's

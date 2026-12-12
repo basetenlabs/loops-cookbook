@@ -21,7 +21,11 @@ from loops_cookbook.llm.client import (
     SamplingPolicy,
     UnsupportedParameterError,
 )
-from loops_cookbook.llm.rendering import ParsedReply, RendererFailure, RenderingError
+from loops_cookbook.llm.rendering import (
+    ParsedReply,
+    RendererFailure,
+    RenderingError,
+)
 from loops_cookbook.model_access.lease import DirectModelAccess
 from loops_cookbook.model_access.producers import ProducerSettings
 
@@ -158,6 +162,29 @@ async def test_only_a_prompt_that_fills_the_budget_is_refused_before_sampling():
     assert sampler.params[0].max_tokens == 1
     assert (reply.sample.prompt_ids, reply.sample.completion_ids) == ((1, 2), (8,))
     assert reply.stop_reason == "length" and reply.truncated
+
+
+class UnconstrainedRenderer(Renderer):
+    """A renderer whose model's sampler leaves structured outputs unenforced on answers."""
+
+    supports_structured_outputs = False
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_structured_outputs_are_refused_for_a_renderer_without_them(explicit):
+    sampler = ScriptedSampler()
+    conversation = direct_llm(sampler, UnconstrainedRenderer()).conversation()
+    hello = [{"role": "user", "content": "hello"}]
+    schema = {"json": {"type": "object"}}
+    with pytest.raises(UnsupportedParameterError, match="structured outputs") as refused:
+        if explicit:
+            await conversation.generate(SamplingParams(structured_outputs=schema), messages=hello)
+        else:
+            await conversation.generate(messages=hello, structured_outputs=schema)
+    assert refused.value.param == "structured_outputs"
+    assert sampler.params == []
+    reply = await conversation.generate(messages=hello)
+    assert reply.content == "answer"
 
 
 async def test_clamping_explicit_sampling_params_leaves_the_callers_unchanged(client):

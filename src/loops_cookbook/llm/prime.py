@@ -87,6 +87,14 @@ class PrimeRenderer:
         return not renderers.base.is_multimodal(self._renderer)
 
     @property
+    def supports_structured_outputs(self) -> bool:
+        """Return whether the sampler enforces structured outputs on this model's answers.
+
+        It is true unless the Prime renderer sets ``supports_structured_outputs = False``.
+        """
+        return getattr(self._renderer, "supports_structured_outputs", True) is not False
+
+    @property
     def copies_inputs(self) -> bool:
         """Return whether this renderer copies the messages and tools it is given.
 
@@ -127,7 +135,10 @@ class PrimeRenderer:
         checked = check_messages(messages, tool_output_images=self._renders_tool_output_images)
         self._require_image_support(checked)
         rendered = _call(
-            self._renderer.render, checked, tools=check_tools(tools), add_generation_prompt=True
+            self._renderer.render,
+            checked,
+            tools=self._check_tools(tools),
+            add_generation_prompt=True,
         )
         ids = token_ids(rendered.token_ids)
         order = renderers.base.render_order(self._renderer, list(checked))
@@ -143,7 +154,10 @@ class PrimeRenderer:
         checked = check_messages(messages, tool_output_images=self._renders_tool_output_images)
         self._require_image_support(checked)
         rendered = _call(
-            self._renderer.render, checked, tools=check_tools(tools), add_generation_prompt=False
+            self._renderer.render,
+            checked,
+            tools=self._check_tools(tools),
+            add_generation_prompt=False,
         )
         ids = token_ids(rendered.token_ids)
         if len(rendered.sampled_mask) != len(ids):
@@ -218,7 +232,7 @@ class PrimeRenderer:
         prior = len(prompt_ids) + len(completion_ids)
         messages = check_messages(new_messages, tool_output_images=self._renders_tool_output_images)
         self._require_image_support(messages)
-        declarations = check_tools(tools)
+        declarations = self._check_tools(tools)
         if self._prepare_extension is not None:
             messages = self._prepare_extension(previous_messages, messages, declarations)
         options: dict[str, Any] = {}
@@ -270,6 +284,16 @@ class PrimeRenderer:
         """
         return bool(getattr(self._renderer, "renders_tool_output_images", False))
 
+    def _check_tools(self, tools: Sequence[Tool]) -> list[dict]:
+        """Validate the tools, with namespaces only for a renderer that renders them.
+
+        A renderer declares ``renders_tool_namespaces`` when its template declares a
+        namespace's functions. Muse Spark Open's template does.
+        """
+        return check_tools(
+            tools, namespaces=bool(getattr(self._renderer, "renders_tool_namespaces", False))
+        )
+
     def _require_image_support(self, messages: Sequence[Message]) -> None:
         if image_parts(messages) and not self.supports_images:
             raise UnsupportedContextError(
@@ -290,7 +314,7 @@ class PrimeRenderer:
         parsed = self._renderer.parse_response(
             list(token_ids(completion_ids)),
             prompt_ids=list(token_ids(prompt_ids)),
-            tools=check_tools(tools),
+            tools=self._check_tools(tools),
         )
         calls = tuple(parsed.tool_calls)
         native: dict[str, Any] = {"role": "assistant", "content": parsed.content}
@@ -379,17 +403,71 @@ def _check_content(content: Any, *, tool: bool = False, tool_output_images: bool
     raise RenderingError("Message content must use the selected renderer's text message format")
 
 
-def check_tools(tools: Sequence[Tool]) -> list[dict]:
+def check_tools(tools: Sequence[Tool], *, namespaces: bool = False) -> list[dict]:
+    """Copy the tools and reject any the renderer cannot declare.
+
+    With ``namespaces``, a tool may also be a namespace, written as
+    ``{"type": "namespace", "name": ..., "tools": [...]}``. Each tool inside it must be a
+    named function tool. The model calls a namespace's member ``run`` of ``shell`` as
+    ``shell.run``, so each name the model calls, and each namespace's name, must be
+    declared once. Otherwise the parser could not tell which declaration a call means.
+    """
     result = []
+    spaces: set[str] = set()
+    called: set[str] = set()
     for tool in tools:
         value = deepcopy(dict(tool))
-        if "function" in value and value.get("type", "function") != "function":
-            raise UnsupportedContextError("Only function tool schemas are supported")
-        declaration = value.get("function", value)
-        if not isinstance(declaration, dict) or not isinstance(declaration.get("name"), str):
-            raise RenderingError("Tool schemas require a function name")
+        if value.get("type") == "namespace":
+            if not namespaces:
+                raise UnsupportedContextError("This renderer does not declare tool namespaces")
+            _check_namespace(value)
+            if value["name"] in spaces:
+                raise RenderingError(f"Tool namespace {value['name']!r} is declared twice")
+            spaces.add(value["name"])
+            names = [f"{value['name']}.{_function_name(m)}" for m in value["tools"]]
+        else:
+            _check_function(value)
+            names = [_function_name(value)]
+        if namespaces:
+            for name in names:
+                if name in called:
+                    raise RenderingError(f"Tools declare the callable name {name!r} twice")
+                called.add(name)
         result.append(value)
     return result
+
+
+def _function_name(tool: dict) -> str:
+    return tool.get("function", tool)["name"]
+
+
+def _check_function(tool: dict) -> None:
+    if "function" in tool and tool.get("type", "function") != "function":
+        raise UnsupportedContextError("Only function tool schemas are supported")
+    declaration = tool.get("function", tool)
+    if not isinstance(declaration, dict) or not isinstance(declaration.get("name"), str):
+        raise RenderingError("Tool schemas require a function name")
+
+
+def _check_namespace(namespace: dict) -> None:
+    if not isinstance(namespace.get("name"), str) or not namespace["name"]:
+        raise RenderingError("A tool namespace requires a name")
+    members = namespace.get("tools")
+    if not isinstance(members, list):
+        raise RenderingError("A tool namespace requires a list of tools")
+    names = set()
+    for member in members:
+        if not isinstance(member, dict) or member.get("type", "function") != "function":
+            raise UnsupportedContextError("A tool namespace holds only function tools")
+        _check_function(member)
+        # The model calls a member as "<namespace>.<name>", so each name must be one
+        # the model can write, and must say which member it calls.
+        name = member.get("function", member)["name"]
+        if not name:
+            raise RenderingError("A function in a tool namespace requires a name")
+        if name in names:
+            raise RenderingError(f"Tool namespace {namespace['name']!r} declares {name!r} twice")
+        names.add(name)
 
 
 def _call(method, *args, **kwargs):
