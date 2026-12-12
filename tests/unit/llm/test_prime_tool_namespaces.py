@@ -4,7 +4,7 @@ import pytest
 from renderers.base import RenderedTokens
 
 from loops_cookbook.llm.prime import PrimeRenderer
-from loops_cookbook.llm.rendering import UnsupportedContextError
+from loops_cookbook.llm.rendering import RenderingError, UnsupportedContextError
 
 NAMESPACE = {
     "type": "namespace",
@@ -41,3 +41,28 @@ def test_a_renderer_with_namespaces_takes_one():
     inner = _Renderer(namespaces=True)
     PrimeRenderer(inner).render([{"role": "user", "content": "go"}], [NAMESPACE])
     assert inner.tools == [NAMESPACE]
+
+
+def function(name):
+    return {"type": "function", "function": {"name": name, "parameters": {}}}
+
+
+def namespace(name, *members):
+    return {"type": "namespace", "name": name, "tools": [function(m) for m in members]}
+
+
+@pytest.mark.parametrize(
+    "tools",
+    [
+        [namespace("shell", "run"), namespace("shell", "kill")],
+        [function("shell.run"), namespace("shell", "run")],
+        [namespace("a.b", "c"), namespace("a", "b.c")],
+    ],
+    ids=["a namespace twice", "a flat tool and a member", "names that join the same"],
+)
+def test_two_declarations_the_model_calls_by_one_name_are_refused(tools):
+    """A call by that name could mean either, so neither declaration is assumed."""
+    inner = _Renderer(namespaces=True)
+    with pytest.raises(RenderingError, match="twice"):
+        PrimeRenderer(inner).render([{"role": "user", "content": "go"}], tools)
+    assert inner.tools is None

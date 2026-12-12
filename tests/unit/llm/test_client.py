@@ -25,7 +25,6 @@ from loops_cookbook.llm.rendering import (
     ParsedReply,
     RendererFailure,
     RenderingError,
-    UnsupportedContextError,
 )
 from loops_cookbook.model_access.lease import DirectModelAccess
 from loops_cookbook.model_access.producers import ProducerSettings
@@ -177,11 +176,12 @@ async def test_structured_outputs_are_refused_for_a_renderer_without_them(explic
     conversation = direct_llm(sampler, UnconstrainedRenderer()).conversation()
     hello = [{"role": "user", "content": "hello"}]
     schema = {"json": {"type": "object"}}
-    with pytest.raises(UnsupportedContextError, match="structured outputs"):
+    with pytest.raises(UnsupportedParameterError, match="structured outputs") as refused:
         if explicit:
             await conversation.generate(SamplingParams(structured_outputs=schema), messages=hello)
         else:
             await conversation.generate(messages=hello, structured_outputs=schema)
+    assert refused.value.param == "structured_outputs"
     assert sampler.params == []
     reply = await conversation.generate(messages=hello)
     assert reply.content == "answer"

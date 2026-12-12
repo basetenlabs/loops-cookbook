@@ -111,7 +111,11 @@ The template also takes tool namespaces, such as
 namespace's function `run` as `shell.run`, and the model calls it by that name. The
 parser keeps the name `shell.run`, as vLLM's Muse tool parser does, and types the
 arguments by `run`'s parameters. A call to a function outside its namespace, such as
-`run` alone, is an unknown tool.
+`run` alone, is an unknown tool. Each name the model calls must be declared once, so
+the renderer refuses two declarations that the model would call by the same name.
+
+Namespaces reach the renderer through direct model access and SFT. The OpenAI HTTP
+gateway takes function tools only, and refuses a namespace with a 400.
 
 The parser reads arguments as the template wrote them, using `arguments.py`. The
 template writes a string or a number as it is, and a boolean, null, list or object as

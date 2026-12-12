@@ -720,9 +720,10 @@ class Conversation:
             params.structured_outputs is not None
             and getattr(renderer, "supports_structured_outputs", True) is False
         ):
-            raise UnsupportedContextError(
+            raise UnsupportedParameterError(
+                "structured_outputs",
                 "this model's sampler does not enforce structured outputs on its answers, so "
-                "a request with structured_outputs or a JSON response_format is refused"
+                "a request with structured_outputs or a JSON response_format is refused",
             )
         self._busy = True
         try:

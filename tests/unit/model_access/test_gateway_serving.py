@@ -128,6 +128,30 @@ async def test_a_response_format_constrains_the_sample(gateway):
     assert [params.structured_outputs for params in sampler.params] == [{"json": schema}, None]
 
 
+async def test_a_response_format_the_model_cannot_enforce_names_response_format(gateway):
+    """The refusal names the field the request sent, not the messages."""
+    renderer = Renderer()
+    renderer.supports_structured_outputs = False
+    access, _, sampler = attempt(gateway, renderer=renderer)
+    connection = await connect(access)
+    schema = {"type": "object"}
+    response_format = {"type": "json_schema", "json_schema": {"name": "a", "schema": schema}}
+    status, body = await raw(
+        connection,
+        body={
+            "model": MODEL,
+            "messages": [{"role": "user", "content": "a"}],
+            "response_format": response_format,
+        },
+    )
+    assert status == 400
+    assert (body["error"]["code"], body["error"]["param"]) == (
+        "unsupported_parameter",
+        "response_format",
+    )
+    assert sampler.params == []
+
+
 async def test_the_model_list_names_exactly_the_advertised_model(gateway):
     access, _, _ = attempt(gateway)
     openai_client, connection = await client(access)

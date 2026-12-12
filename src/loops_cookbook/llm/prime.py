@@ -408,19 +408,37 @@ def check_tools(tools: Sequence[Tool], *, namespaces: bool = False) -> list[dict
 
     With ``namespaces``, a tool may also be a namespace, written as
     ``{"type": "namespace", "name": ..., "tools": [...]}``. Each tool inside it must be a
-    named function tool.
+    named function tool. The model calls a namespace's member ``run`` of ``shell`` as
+    ``shell.run``, so each name the model calls, and each namespace's name, must be
+    declared once. Otherwise the parser could not tell which declaration a call means.
     """
     result = []
+    spaces: set[str] = set()
+    called: set[str] = set()
     for tool in tools:
         value = deepcopy(dict(tool))
         if value.get("type") == "namespace":
             if not namespaces:
                 raise UnsupportedContextError("This renderer does not declare tool namespaces")
             _check_namespace(value)
+            if value["name"] in spaces:
+                raise RenderingError(f"Tool namespace {value['name']!r} is declared twice")
+            spaces.add(value["name"])
+            names = [f"{value['name']}.{_function_name(m)}" for m in value["tools"]]
         else:
             _check_function(value)
+            names = [_function_name(value)]
+        if namespaces:
+            for name in names:
+                if name in called:
+                    raise RenderingError(f"Tools declare the callable name {name!r} twice")
+                called.add(name)
         result.append(value)
     return result
+
+
+def _function_name(tool: dict) -> str:
+    return tool.get("function", tool)["name"]
 
 
 def _check_function(tool: dict) -> None:
