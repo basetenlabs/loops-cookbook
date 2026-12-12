@@ -136,6 +136,14 @@ exclude-newer = "7 days"
 # moves to their releases on the day they ship. renderers is exempt until its first
 # stable release with the Qwen4 renderer ages past the window.
 exclude-newer-package = { baseten = false, baseten-bdn = false, baseten-loops = false, baseten-loops-wire-types = false, blaxel = false, renderers = false }
+# The SDK's baseten-loops-wire-types ships CPython wheels for these platforms only, so
+# the cookbook installs on these.
+environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
+]
 required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
