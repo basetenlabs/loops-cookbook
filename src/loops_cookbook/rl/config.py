@@ -271,8 +271,7 @@ class ScoreCenteredGSPOConfig(ScoreCenteredReinforceConfig):
 
     longest_response_tokens: int = Field(
         gt=0,
-        description="Your max_tokens if responses get near it, otherwise roughly your "
-        "longest response, counted in sampled tokens.",
+        description="Roughly your longest response, counted in sampled tokens.",
     )
     clip_low_threshold: float = Field(
         default=0.9997, gt=0, description="The lowest ratio kept for a negative advantage."
