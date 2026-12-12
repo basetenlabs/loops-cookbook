@@ -88,6 +88,7 @@ class LoopsService:
     pinned_commit = "5f3e2a1"
 
     _base_url = "https://loops.test"
+    _auth = None
 
     def __init__(self, client):
         self.client = client
@@ -141,7 +142,7 @@ def serve_loops(monkeypatch):
     network = httpx.AsyncHTTPTransport.handle_async_request
 
     async def handle_async(transport, request):
-        if request.url.host == "loops.test":
+        if request.url.host == "loops.test" and request.url.path.startswith("/v1/loops/runs/"):
             return service.answer(request)
         return await network(transport, request)
 

@@ -22,6 +22,7 @@ import numpy as np
 from baseten.loops.models import Datum, ForwardBackwardOutput
 
 from loops_cookbook.sft.config import Config
+from loops_cookbook.sft.sequences import IGNORE_INDEX
 from loops_cookbook.trainer import (
     LoopsTrainer,
     check_token_normalization,
@@ -37,10 +38,18 @@ OPTIMIZER_METRICS = ("grad_norm", "num_tokens", "num_loss_tokens", "tps", "step_
 
 @dataclass(frozen=True)
 class Score:
-    """Mean negative log-likelihood over the trained positions of some datums."""
+    """Mean negative log-likelihood over the trained positions of some datums.
+
+    For ``slot_readout``, ``brier``, ``loss`` and ``accuracy`` are populated too, and
+    ``ece`` is populated on validation splits.
+    """
 
     nll: float
     trained_tokens: int
+    brier: float | None = None
+    loss: float | None = None
+    accuracy: float | None = None
+    ece: float | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +94,103 @@ def score(datums: Sequence[Datum], output: ForwardBackwardOutput) -> Score:
     return Score(total / count, count)
 
 
+def score_decision(
+    datums: Sequence[Datum],
+    output: ForwardBackwardOutput,
+    *,
+    brier_weight: float,
+    with_ece: bool = False,
+) -> Score:
+    """Score ``slot_readout`` datums from Loops' per-datum slot logprobs.
+
+    Padded slots carry ``target_tokens == -100`` and Loops returns ``0.0`` (not NaN) for
+    them, so they are masked out before normalizing the slot distribution.
+    """
+    if len(output.loss_fn_outputs) != len(datums):
+        raise RuntimeError(
+            f"Loops returned {len(output.loss_fn_outputs)} outputs for {len(datums)} datums"
+        )
+    if not datums:
+        raise ValueError("no decision datums to score")
+    ce_total = 0.0
+    brier_total = 0.0
+    correct_total = 0.0
+    confidences: list[float] = []
+    corrects: list[float] = []
+    for datum, outputs in zip(datums, output.loss_fn_outputs, strict=True):
+        targets = np.asarray(datum.loss_fn_inputs["target_tokens"].data, dtype=np.int64).reshape(-1)
+        weights = np.asarray(datum.loss_fn_inputs["weights"].data, dtype=np.float64).reshape(-1)
+        raw = np.asarray(outputs["logprobs"].data, dtype=np.float64).reshape(-1)
+        if len(raw) != len(targets) or len(raw) != len(weights):
+            raise ValueError("Loops returned slot logprobs of the wrong length for a datum")
+        valid = targets != IGNORE_INDEX
+        if not valid.any():
+            raise ValueError("decision datum has no valid option slots")
+        slot_lp = raw[valid]
+        target = weights[valid]
+        if not np.isfinite(slot_lp).all():
+            raise RuntimeError("Loops returned no finite logprob for a valid option slot")
+        if not np.isfinite(target).all():
+            raise ValueError("decision datum has non-finite target weights")
+        log_probs = slot_lp - _logsumexp(slot_lp)
+        probs = np.exp(log_probs)
+        ce_total -= float(np.dot(target, log_probs))
+        brier_total += float(np.sum((probs - target) ** 2))
+        predicted = int(np.argmax(probs))
+        hit = 1.0 if target[predicted] == float(np.max(target)) else 0.0
+        correct_total += hit
+        if with_ece:
+            confidences.append(float(probs[predicted]))
+            corrects.append(hit)
+    count = len(datums)
+    mean_nll = ce_total / count
+    mean_brier = brier_total / count
+    mean_loss = mean_nll + brier_weight * mean_brier
+    accuracy = correct_total / count
+    ece = expected_calibration_error(confidences, corrects) if with_ece else None
+    return Score(
+        nll=mean_nll,
+        trained_tokens=count,
+        brier=mean_brier,
+        loss=mean_loss,
+        accuracy=accuracy,
+        ece=ece,
+    )
+
+
+def expected_calibration_error(
+    confidences: Sequence[float],
+    correct: Sequence[float],
+    *,
+    bins: int = 10,
+) -> float:
+    """Equal-width Expected Calibration Error over ``[0, 1]``."""
+    count = len(confidences)
+    if count != len(correct):
+        raise ValueError("confidences and correct must have the same length")
+    if count == 0:
+        return 0.0
+    bin_counts = [0] * bins
+    bin_conf = [0.0] * bins
+    bin_acc = [0.0] * bins
+    for confidence, hit in zip(confidences, correct, strict=True):
+        clamped = min(max(confidence, 0.0), 1.0)
+        bucket = min(int(clamped * bins), bins - 1)
+        bin_counts[bucket] += 1
+        bin_conf[bucket] += clamped
+        bin_acc[bucket] += hit
+    total = 0.0
+    for n, conf_sum, acc_sum in zip(bin_counts, bin_conf, bin_acc, strict=True):
+        if n:
+            total += (n / count) * abs(acc_sum / n - conf_sum / n)
+    return total
+
+
+def _logsumexp(values: np.ndarray) -> float:
+    peak = float(np.max(values))
+    return peak + float(np.log(np.sum(np.exp(values - peak))))
+
+
 class TrainerPort(Protocol):
     """What a run asks of its trainer. ``Trainer`` below is the Loops implementation."""
 
@@ -113,6 +219,8 @@ class TrainerPort(Protocol):
 
 class Trainer(LoopsTrainer):
     """A LoRA trainer with no sampler, because SFT trains on fixed data and serves nothing."""
+
+    use_case = "sft"
 
     def __init__(
         self,
@@ -147,14 +255,28 @@ class Trainer(LoopsTrainer):
         """Accumulate the whole batch, then step the optimizer once over it."""
         client = self._require_client()
         started = monotonic()
-        averaged = self._training.loss_aggregation == "token_mean"
-        result = await (
-            await client.forward_backward_async(
-                list(datums), "cross_entropy", token_normalization(averaged)
+        if self._training.loss == "slot_readout":
+            assert self._training.brier_weight is not None
+            loss_fn_config = {
+                "brier_weight": self._training.brier_weight,
+                **token_normalization(True),
+            }
+            result = await (
+                await client.forward_backward_async(list(datums), "slot_readout", loss_fn_config)
+            ).result_async()
+            check_token_normalization(result.metrics, True)
+            measured = score_decision(
+                datums, result, brier_weight=self._training.brier_weight, with_ece=False
             )
-        ).result_async()
-        check_token_normalization(result.metrics, averaged)
-        measured = score(datums, result)
+        else:
+            averaged = self._training.loss_aggregation == "token_mean"
+            result = await (
+                await client.forward_backward_async(
+                    list(datums), "cross_entropy", token_normalization(averaged)
+                )
+            ).result_async()
+            check_token_normalization(result.metrics, averaged)
+            measured = score(datums, result)
         self._applying()
         optimizer = await client.optim_step_async(self._training.adam_params(learning_rate))
         result = await optimizer.result_async()
@@ -179,6 +301,19 @@ class Trainer(LoopsTrainer):
     async def evaluate(self, datums: Sequence[Datum]) -> Score:
         """Score ``datums`` with the current weights, leaving no gradient behind."""
         client = self._require_client()
+        if self._training.loss == "slot_readout":
+            assert self._training.brier_weight is not None
+            loss_fn_config = {
+                "brier_weight": self._training.brier_weight,
+                **token_normalization(True),
+            }
+            result = await (
+                await client.forward_async(list(datums), "slot_readout", loss_fn_config)
+            ).result_async()
+            check_token_normalization(result.metrics, True)
+            return score_decision(
+                datums, result, brier_weight=self._training.brier_weight, with_ece=True
+            )
         result = await (await client.forward_async(list(datums), "cross_entropy")).result_async()
         return score(datums, result)
 

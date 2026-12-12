@@ -45,11 +45,12 @@ some other way.
 
 | Part | File | What it does |
 | --- | --- | --- |
-| Data contracts | `sft/data.py` | It defines the `chat` and `tokens` row models, `ChatExample` and `TokenExample`. `load_rows` loads the rows and names every bad row by `file:line`. Fields outside the contract are kept aside in `Record.ignored`. `load_dataset` makes the validation split. |
-| Target rule | `sft/sequences.py` | `supervise` turns a row into `SupervisedSequence` values, or into `Refused` with a reason. The module also owns the per-turn split, the turn terminator, `check_renderer`, the compact form of a sequence and its `datum()`, and `digest`. |
+| Data contracts | `sft/data.py` | It defines the `chat`, `tokens` and `decision` row models, `ChatExample`, `TokenExample` and `DecisionExample`. `load_rows` loads the rows and names every bad row by `file:line`. Fields outside the contract are kept aside in `Record.ignored`. `load_dataset` makes the validation split. |
+| Target rule | `sft/sequences.py` | `supervise` turns a `chat` or `tokens` row into `SupervisedSequence` values, or into `Refused` with a reason. The module also owns the per-turn split, the turn terminator, `check_renderer`, the compact form of a sequence and its `datum()`, and `digest`. |
+| Decision readout | `sft/decision.py` | `QevDecisionRenderer` renders `decision` rows in the `qev-labels-v2` prompt format with 2-block attention boundaries (`decision_prefix_len`) and per-epoch option-order and state-formatting augmentations. The module also defines the pluggable `DecisionRenderer` protocol, `pad_decision_batch` (padding mixed option counts to the batch's widest width) and `decision_digest`. |
 | Plan and run | `sft/run.py` | `render_split` renders the rows, first in threads off the event loop and then in spawned worker processes. The module also owns `prepare` and `plan`, and `Schedule`, which sets the batches, the learning rate, `max_steps` and the resume contract. It owns `check_resume`, the SFT `Manifest`, and `Run.execute`, which runs the update loop, saves checkpoints and keeps the last applied update on the way out. |
-| Trainer | `sft/trainer.py` | `Trainer` is a `LoopsTrainer` with no sampler. Its `update` asks Loops for the reduction that `loss_aggregation` names, and it also has `evaluate` and `checkpoint`. `score` computes the token-mean NLL. The trainer restores a resume's trainer state. Otherwise it starts from the weights in `[training] init_from`, and also from that checkpoint's Adam moments when `init_from_optimizer` is set. `TrainerPort` is what `Run` asks of the trainer. |
-| Settings | `sft/config.py` | `Config` holds the settings. `[data]` and `[eval]` are SFT's own. `[training]` is the shared table plus `lr_schedule`, `warmup_steps`, `batch_size`, `epochs` and `loss_aggregation`. `[model]`, `[compute]` and `[output]` are the shared tables, and SFT requires `max_seq_len`. |
+| Trainer | `sft/trainer.py` | `Trainer` is a `LoopsTrainer` with no sampler. Its `update` asks Loops for the loss and reduction that `[training] loss` and `loss_aggregation` name, and it also has `evaluate` and `checkpoint`. `score` computes token-mean NLL for `cross_entropy`, and `score_decision` computes NLL, Brier score, combined loss, accuracy and validation expected calibration error (ECE) for `slot_readout`. The trainer restores a resume's trainer state. Otherwise it starts from the weights in `[training] init_from`, and also from that checkpoint's Adam moments when `init_from_optimizer` is set. `TrainerPort` is what `Run` asks of the trainer. |
+| Settings | `sft/config.py` | `Config` holds the settings. `[data]` and `[eval]` are SFT's own. `[training]` is the shared table plus `lr_schedule`, `warmup_steps`, `batch_size`, `epochs`, `loss`, `brier_weight` and `loss_aggregation`. `[model]`, `[compute]` and `[output]` are the shared tables, and SFT requires `max_seq_len`. |
 | Composition roots | `sft/recipe.py`, `sft/cli.py` | `train` builds the renderer before the run starts. `assemble` builds the trainer, restoring a resume's state, and hands the renderer and the trainer to `Run`. `check` returns the plan, a resume checked against it, and the first sequence's trained text. `sft/cli.py` is SFT's `cli.Recipe`. |
 | Shared with RL | `command.py`, `project.py`, `cli.py`, `trainer.py`, `settings.py`, `run_record.py`, `telemetry.py`, `threads.py`, `cancellation.py`, `llm/` | These modules own the `loops` command and the `recipe` key, config loading, flags and `--resume`, and provisioning. They also own checkpoint cadences, resume manifests, failure records, W&B and `run.log`, the cookbook's own threads, cooperative cancellation and the Prime renderers. |
 
@@ -94,6 +95,16 @@ message that would follow it (`_terminator`). If the template renders no termina
 row is refused.
 
 A `tokens` row is never rendered. It is checked only against the token budget.
+
+`plan` renders each `decision` row once in its canonical form with the
+`DecisionRenderer`, checks it against `max_seq_len` and hashes it into
+`decision_digest`. During training, each batch renders its rows again with a random
+number generator seeded by `(shuffle_seed, epoch, sequence_index)`. The option order
+and state formatting then vary from epoch to epoch, and a resumed run repeats them
+exactly. The batch pads every row's `target_tokens` with `-100` and its `weights` with
+`0.0`, up to the batch's widest option count. Each update then stays one
+`forward_backward` and one `optim_step`. Validation always scores the canonical
+renders.
 
 `render_split` does the rendering. It renders a batch of rows at a time, in a thread of
 the cookbook's own, so that the event loop stays free. A batch lasts `BATCH_SECONDS`,
@@ -257,7 +268,7 @@ contract tests run the real Qwen3.6, GLM-5.3 and Nemotron renderers.
 | **A conversation is split per turn when its history is rewritten.** | In the full render, an earlier turn sits in a context it never saw, and training it there teaches the wrong thing. | Training the whole conversation as one sequence regardless. |
 | **NLL comes from the returned log probabilities, not from the SDK's `loss`.** | A token mean is comparable across batches, across runs and across both reductions. The SDK's `loss` follows the reduction. When the SDK splits a request, it also averages the chunks' means by datum count. | Reading the SDK's `loss` field. |
 | **`loss_aggregation` defaults to `sum`, which is Loops' own default, and every update states it.** | The gradient is what Loops computes unless the trainer asks for something else. `token_mean` asks Loops to divide by the update's trained tokens. The trainer states the reduction and refuses a result that doesn't echo it, so a trainer that reduces differently can't train silently. | Assuming that Loops averages. It doesn't by default. |
-| **There are two data formats, and `[data] format` names the one a config uses.** | `chat` is the form that exports already have. `tokens` covers what a template can't express, such as targets finer than a turn, and the user takes responsibility for its tokens. | Inferring the format from each row. |
+| **There are three data formats, and `[data] format` names the one a config uses.** | `chat` is the form that exports already have. `tokens` covers what a template can't express, such as targets finer than a turn, and the user takes responsibility for its tokens. `decision` holds a state, a typed question and a soft target distribution over options for `slot_readout` training. | Inferring the format from each row. |
 | **Fields outside the contract are kept aside and listed.** | Real exports carry IDs and columns of their own. Refusing them makes every user clean the data first. Dropping them without a word hides a misspelt field. | Refusing unknown fields. Ignoring them silently. |
 | **A resume is held to the digest and to the schedule's contract.** | `next_step` must mean the same batch at the same learning rate. Otherwise the resumed run is a different run with the old run's name. The update count joins the contract only when the learning rate decays towards it. | Resuming on changed data, a changed order or a changed schedule. |
 | **Templates that render tool call IDs are refused.** | IDs in data from elsewhere would train in a format that the model's own parser can't read. | Training the IDs as written. |
@@ -313,9 +324,6 @@ rediscover them.
   `examples/sft_toucan/evaluate.py` scores how well first turns agree with the data.
 - Templates that render tool call IDs, such as Kimi K2's, are refused. The cookbook
   doesn't rewrite the dataset's IDs into the model's format.
-- `loops check` on an SFT config doesn't ask Loops whether it serves the model at
-  `max_seq_len`, as it does for RL with `check_served_model`. SFT finds out when `run`
-  provisions the trainer.
 
 ## Read next
 

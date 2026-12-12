@@ -3,10 +3,11 @@
 import json
 
 import pytest
+from pydantic import ValidationError
 from support.builders import write_jsonl
 from support.rl_sft import chat_row
 
-from loops_cookbook.sft.data import DatasetError, load_dataset, load_rows
+from loops_cookbook.sft.data import DatasetError, DecisionExample, load_dataset, load_rows
 
 CALL = {"id": "c1", "type": "function", "function": {"name": "f", "arguments": '{"x": 1}'}}
 
@@ -258,3 +259,146 @@ def test_results_without_ids_answer_calls_in_order_block_by_block(tmp_path):
         ids = [call["id"] for call in messages[head]["tool_calls"]]
         assert [messages[head + k]["tool_call_id"] for k in (1, 2)] == ids
     assert len({messages[k]["tool_call_id"] for k in (2, 3, 5, 6)}) == 4
+
+
+def test_decision_rows_validate_choice_noul_and_score_with_soft_targets_and_extras(tmp_path):
+    rows = [
+        {
+            "state": {"ticket": "charged twice"},
+            "question": {
+                "type": "choice",
+                "instructions": "Which team?",
+                "criteria": {"billing": "Charges and refunds", "support": None},
+            },
+            "target": {"billing": 3.0, "support": 1.0},
+            "metadata": {"id": "c1"},
+            "extra_column": "ignored",
+        },
+        {
+            "state": "The invoice is overdue.",
+            "question": {
+                "type": "noul",
+                "instructions": "Escalate?",
+                "criteria": {"true": "Needs escalation", "false": "Routine", "extra_crit": 1},
+            },
+            "target": {"yes": 0.25, "no": 0.75},
+        },
+        {
+            "state": None,
+            "question": {
+                "type": "score",
+                "instructions": "Severity?",
+                "criteria": ["low", "medium", "high"],
+            },
+            "target": {"2": 1.0},
+        },
+    ]
+    loaded = load_rows(str(write_jsonl(tmp_path / "decision.jsonl", rows)), "decision")
+    assert len(loaded) == 3
+    assert loaded[0].example.target_distribution() == pytest.approx((0.75, 0.25))
+    assert loaded[0].example.ignored() == {"extra_column"}
+    assert loaded[1].example.target_distribution() == pytest.approx((0.25, 0.75))
+    assert loaded[1].example.ignored() == {"question.criteria.extra_crit"}
+    assert loaded[2].example.question.labels == ("0", "1", "2")
+    assert loaded[2].example.target_distribution() == pytest.approx((0.0, 0.0, 1.0))
+
+
+@pytest.mark.parametrize(
+    ("row", "match"),
+    [
+        (
+            {
+                "state": "x",
+                "question": {"type": "choice", "criteria": {}},
+                "target": {"a": 1.0},
+            },
+            "at least 1 item",
+        ),
+        (
+            {
+                "state": "x",
+                "question": {"type": "choice", "criteria": {" ": "blank"}},
+                "target": {" ": 1.0},
+            },
+            "non-empty",
+        ),
+        (
+            {
+                "state": "x",
+                "question": {
+                    "type": "choice",
+                    "criteria": {f"opt{i}": None for i in range(256)},
+                },
+                "target": {"opt0": 1.0},
+            },
+            "at most 255",
+        ),
+        (
+            {
+                "state": "x",
+                "question": {"type": "score", "criteria": []},
+                "target": {"0": 1.0},
+            },
+            "at least 1 item",
+        ),
+        (
+            {
+                "state": "x",
+                "question": {"type": "score", "criteria": [str(i) for i in range(11)]},
+                "target": {"0": 1.0},
+            },
+            "at most 10",
+        ),
+        (
+            {
+                "state": "x",
+                "question": {"type": "noul"},
+                "target": {"true": 1.0},
+            },
+            "not one of the question options",
+        ),
+        (
+            {
+                "state": "x",
+                "question": {"type": "noul"},
+                "target": {"yes": True},
+            },
+            "valid",
+        ),
+        (
+            {
+                "state": "x",
+                "question": {"type": "noul"},
+                "target": {"yes": -0.1, "no": 1.1},
+            },
+            "finite non-negative",
+        ),
+        (
+            {
+                "state": "x",
+                "question": {"type": "noul"},
+                "target": {"yes": 0.0, "no": 0.0},
+            },
+            "positive sum",
+        ),
+    ],
+)
+def test_a_decision_row_breaking_the_contract_is_named_by_file_and_line(tmp_path, row, match):
+    path = write_jsonl(tmp_path / "bad.jsonl", [row])
+    with pytest.raises(DatasetError, match=f"bad\\.jsonl:1:.*{match}"):
+        load_rows(str(path), "decision")
+
+
+def test_a_decision_target_whose_sum_overflows_is_refused():
+    with pytest.raises(ValidationError, match="finite, positive sum"):
+        DecisionExample.model_validate(
+            {
+                "state": "s",
+                "question": {
+                    "type": "choice",
+                    "instructions": "Pick.",
+                    "criteria": {"a": "", "b": ""},
+                },
+                "target": {"a": 1e308, "b": 1e308},
+            }
+        )

@@ -11,6 +11,7 @@ import importlib
 import logging
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 import renderers
 from renderers.base import TRUSTED_REVISIONS
@@ -192,7 +193,7 @@ def create_renderer(
             )
         built = PrimeRenderer(inner)
     else:
-        built = _import_factory(selected)(tokenizer, options)
+        built = import_factory(selected)(tokenizer, options)
         for required in ("render", "parse", "stop_sequences"):
             if not hasattr(built, required):
                 raise RenderingError(f"{selected} returned an object without {required!r}")
@@ -213,7 +214,7 @@ def describe(renderer: object) -> str:
     return type(inner).__name__ if inner is not None else type(renderer).__name__
 
 
-def _import_factory(path: str) -> Callable[[object, Mapping[str, JsonValue]], Renderer]:
+def import_factory(path: str) -> Callable[[Any, Mapping[str, JsonValue]], Any]:
     """Import the ``module:callable`` named by ``[model] renderer``."""
     module_name, _, attribute = path.partition(":")
     if not module_name or not attribute:

@@ -58,3 +58,31 @@ async def test_metrics_interrupted_while_starting_are_still_closed(sft_config, m
     with pytest.raises(asyncio.CancelledError):
         await recipe.train(sft_config())
     assert closed
+
+
+async def test_sft_check_asks_loops_capabilities_with_use_case_sft(
+    sft_config, loops_capabilities, monkeypatch
+):
+    monkeypatch.setenv("BASETEN_API_KEY", "key")
+    monkeypatch.delenv("LOOPS_BASE_URL", raising=False)
+    monkeypatch.setattr(run_module, "build_renderer", lambda config: ChatRenderer())
+    loops_capabilities.models = [
+        {
+            "model_name": "baselabs/groundhog-1",
+            "max_seq_len": 131072,
+            "max_enabled_seq_len": 131072,
+            "max_context_length": 131072,
+            "supports_vision_language": False,
+            "enabled": True,
+            "enablement_details": None,
+        }
+    ]
+    report = await recipe.check(
+        sft_config(model={"base_model": "baselabs/groundhog-1", "max_seq_len": 2048})
+    )
+    assert any(
+        "Loops model: baselabs/groundhog-1; max_seq_len 2048 (enabled up to 131072)" in line
+        for line in report.describe()
+    )
+    [request] = loops_capabilities.requests
+    assert request.url.params["use_case"] == "sft"

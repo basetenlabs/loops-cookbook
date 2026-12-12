@@ -43,3 +43,79 @@ def test_every_required_setting_is_refused_when_missing(path):
     del table[leaf]
     with pytest.raises(ValidationError, match=rf"{re.escape(path)}\n  Field required"):
         Config.model_validate(values)
+
+
+def test_decision_config_accepts_slot_readout_with_brier_weight_and_row_mean(sft_config):
+    cfg = sft_config(
+        data={"format": "decision"},
+        training={
+            "loss": "slot_readout",
+            "brier_weight": 1.0,
+            "loss_aggregation": "row_mean",
+        },
+    )
+    assert cfg.data.format == "decision"
+    assert cfg.training.loss == "slot_readout"
+    assert cfg.training.brier_weight == 1.0
+    assert cfg.training.loss_aggregation == "row_mean"
+
+    zero_brier = sft_config(
+        data={"format": "decision"},
+        training={
+            "loss": "slot_readout",
+            "brier_weight": 0.0,
+            "loss_aggregation": "row_mean",
+        },
+    )
+    assert zero_brier.training.brier_weight == 0.0
+
+
+@pytest.mark.parametrize(
+    ("data", "training", "match"),
+    [
+        ({"format": "decision"}, {}, 'format = "decision" requires'),
+        (
+            {"format": "chat"},
+            {"loss": "slot_readout", "brier_weight": 1.0, "loss_aggregation": "row_mean"},
+            'loss = "slot_readout" requires',
+        ),
+        (
+            {"format": "tokens"},
+            {"loss": "slot_readout", "brier_weight": 1.0, "loss_aggregation": "row_mean"},
+            'loss = "slot_readout" requires',
+        ),
+        (
+            {"format": "decision"},
+            {"loss": "slot_readout", "loss_aggregation": "row_mean"},
+            "requires brier_weight",
+        ),
+        (
+            {"format": "decision"},
+            {"loss": "slot_readout", "brier_weight": 1.0, "loss_aggregation": "sum"},
+            'loss_aggregation = "row_mean"',
+        ),
+        (
+            {"format": "decision"},
+            {"loss": "slot_readout", "brier_weight": 1.0, "loss_aggregation": "token_mean"},
+            'loss_aggregation = "row_mean"',
+        ),
+        (
+            {"format": "chat"},
+            {"brier_weight": 1.0},
+            "brier_weight applies only",
+        ),
+        (
+            {"format": "chat"},
+            {"loss_aggregation": "row_mean"},
+            'loss_aggregation = "row_mean" applies only',
+        ),
+        (
+            {"format": "decision"},
+            {"loss": "slot_readout", "brier_weight": -0.5, "loss_aggregation": "row_mean"},
+            "greater than or equal to 0",
+        ),
+    ],
+)
+def test_decision_and_loss_settings_must_agree(sft_config, data, training, match):
+    with pytest.raises(ValidationError, match=match):
+        sft_config(data=data, training=training)

@@ -40,7 +40,16 @@ from loops_cookbook.llm.factory import create_renderer, describe
 from loops_cookbook.llm.rendering import RenderingError
 from loops_cookbook.run_record import loops_url, record_failure, record_identity
 from loops_cookbook.sft.config import Config, TrainingSettings
-from loops_cookbook.sft.data import Row, load_dataset
+from loops_cookbook.sft.data import DecisionExample, Row, load_dataset
+from loops_cookbook.sft.decision import (
+    DecisionRenderer,
+    DecisionSequence,
+    build_decision_renderer,
+    decision_digest,
+    pad_decision_batch,
+    render_decision_batch,
+    supervise_decision,
+)
 from loops_cookbook.sft.sequences import (
     Refused,
     Supervised,
@@ -55,6 +64,10 @@ from loops_cookbook.threads import in_thread
 from loops_cookbook.trainer import ended_under
 
 logger = logging.getLogger(__name__)
+
+AnyRenderer = TrainingRenderer | DecisionRenderer
+AnySequence = SupervisedSequence | DecisionSequence
+_Rendered = Supervised | DecisionSequence
 
 
 class MetricSink(Protocol):
@@ -83,7 +96,7 @@ class Split:
 
     name: str
     rows: int
-    sequences: tuple[SupervisedSequence, ...]
+    sequences: tuple[AnySequence, ...]
     per_turn_rows: int
     refusals: tuple[Refusal, ...]
     ignored: dict[str, int]
@@ -119,14 +132,31 @@ class Split:
             return []
         summary = self.summary()
         lengths = summary["sequence_tokens"]
-        lines = [
-            (
-                f"{self.name}: {self.rows} rows -> {len(self.sequences)} sequences, "
-                f"{summary['trained_tokens']} of {summary['tokens']} tokens trained "
-                f"({summary['trained_fraction']:.1%}); tokens per sequence median "
-                f"{lengths['median']:g}, p95 {lengths['p95']}, max {lengths['max']}"
+        if self.sequences and isinstance(self.sequences[0], DecisionSequence):
+            widths = [
+                len(sequence.slot_ids)
+                for sequence in self.sequences
+                if isinstance(sequence, DecisionSequence)
+            ]
+            span = (
+                f"{min(widths)}..{max(widths)}" if min(widths) != max(widths) else f"{max(widths)}"
             )
-        ]
+            lines = [
+                (
+                    f"{self.name}: {self.rows} rows -> {len(self.sequences)} decision sequences, "
+                    f"options {span}; tokens per sequence median "
+                    f"{lengths['median']:g}, p95 {lengths['p95']}, max {lengths['max']}"
+                )
+            ]
+        else:
+            lines = [
+                (
+                    f"{self.name}: {self.rows} rows -> {len(self.sequences)} sequences, "
+                    f"{summary['trained_tokens']} of {summary['tokens']} tokens trained "
+                    f"({summary['trained_fraction']:.1%}); tokens per sequence median "
+                    f"{lengths['median']:g}, p95 {lengths['p95']}, max {lengths['max']}"
+                )
+            ]
         if self.per_turn_rows:
             lines.append(
                 f"  {self.per_turn_rows} row(s) split into one sequence per trained "
@@ -168,10 +198,11 @@ It logs as rows finish, so one slow row delays the next log line."""
 async def render_split(
     name: str,
     rows: Sequence[Row],
-    renderer: TrainingRenderer | None,
+    renderer: AnyRenderer | None,
     *,
     max_seq_len: int,
     workers: int | None,
+    keep_examples: bool = True,
 ) -> Split:
     """Supervise or refuse every row of a split, in the rows' order.
 
@@ -188,7 +219,7 @@ async def render_split(
     When cancelled, the split starts no other batch, and it raises once the rows it
     started have ended.
     """
-    outcomes: dict[int, Supervised | str] = {}
+    outcomes: dict[int, _Rendered | str] = {}
     progress = _Progress(name, len(rows))
     if workers is None:
         # One core left for this process and whatever else the machine runs.
@@ -199,21 +230,31 @@ async def render_split(
             if _portable(renderer):
                 break
             workers = 1
-        outcomes |= await _render_here(indexed, len(outcomes), renderer, max_seq_len, progress)
+        outcomes |= await _render_here(
+            indexed, len(outcomes), renderer, max_seq_len, progress, keep_examples=keep_examples
+        )
     rest = indexed[len(outcomes) :]
     if rest:
         workers = min(workers, len(rest))
         logger.info("%s: rendering the other %d rows in %d processes", name, len(rest), workers)
         outcomes |= await _render_in_processes(
-            name, rest, renderer, workers=workers, max_seq_len=max_seq_len, progress=progress
+            name,
+            rest,
+            renderer,
+            workers=workers,
+            max_seq_len=max_seq_len,
+            progress=progress,
+            keep_examples=keep_examples,
         )
         missing = [(index, row) for index, row in rest if index not in outcomes]
         done = 0
         while done < len(missing):
-            batch = await _render_here(missing, done, renderer, max_seq_len, progress)
+            batch = await _render_here(
+                missing, done, renderer, max_seq_len, progress, keep_examples=keep_examples
+            )
             outcomes |= batch
             done += len(batch)
-    sequences: list[SupervisedSequence] = []
+    sequences: list[AnySequence] = []
     refusals: list[Refusal] = []
     per_turn_rows = 0
     ignored = Counter(path for row in rows for path in row.example.ignored())
@@ -222,8 +263,11 @@ async def render_split(
         if isinstance(outcome, str):
             refusals.append(Refusal(row.name, outcome))
             continue
-        sequences.extend(outcome.sequences)
-        per_turn_rows += outcome.per_turn
+        if isinstance(outcome, DecisionSequence):
+            sequences.append(outcome)
+        else:
+            sequences.extend(outcome.sequences)
+            per_turn_rows += outcome.per_turn
     return Split(
         name,
         len(rows),
@@ -245,29 +289,37 @@ Ctrl-C or SIGTERM waits for the batch to end, which takes at most this long or o
 async def _render_here(
     rows: Sequence[tuple[int, Row]],
     start: int,
-    renderer: TrainingRenderer | None,
+    renderer: AnyRenderer | None,
     max_seq_len: int,
     progress: _Progress,
-) -> dict[int, Supervised | str]:
+    *,
+    keep_examples: bool = True,
+) -> dict[int, _Rendered | str]:
     """Render rows from ``start`` on, in a thread of this process.
 
     The thread renders for about ``BATCH_SECONDS``, and at least one row. A cancellation
     waits for the batch.
     """
-    batch = await see_through(in_thread(_supervise_batch, rows, start, renderer, max_seq_len))
+    batch = await see_through(
+        in_thread(_supervise_batch, rows, start, renderer, max_seq_len, keep_examples)
+    )
     for _ in batch:
         progress.advance()
     return batch
 
 
 def _supervise_batch(
-    rows: Sequence[tuple[int, Row]], start: int, renderer: TrainingRenderer | None, max_seq_len: int
-) -> dict[int, Supervised | str]:
+    rows: Sequence[tuple[int, Row]],
+    start: int,
+    renderer: AnyRenderer | None,
+    max_seq_len: int,
+    keep_examples: bool,
+) -> dict[int, _Rendered | str]:
     deadline = monotonic() + BATCH_SECONDS
-    batch: dict[int, Supervised | str] = {}
+    batch: dict[int, _Rendered | str] = {}
     for position in range(start, len(rows)):
         index, row = rows[position]
-        batch[index] = _supervise(row, renderer, max_seq_len)
+        batch[index] = _supervise(row, renderer, max_seq_len, keep_examples=keep_examples)
         if monotonic() >= deadline:
             break
     return batch
@@ -276,12 +328,13 @@ def _supervise_batch(
 async def _render_in_processes(
     name: str,
     rows: Sequence[tuple[int, Row]],
-    renderer: TrainingRenderer | None,
+    renderer: AnyRenderer | None,
     *,
     workers: int,
     max_seq_len: int,
     progress: _Progress,
-) -> dict[int, Supervised | str]:
+    keep_examples: bool = True,
+) -> dict[int, _Rendered | str]:
     """Return what the workers made of ``rows``, by index.
 
     A row missing from the result is left for this process to render. Only as many rows
@@ -298,20 +351,22 @@ async def _render_in_processes(
         initializer=_adopt,
         initargs=(renderer,),
     )
-    supervise = partial(_supervise_in_worker, max_seq_len=max_seq_len)
+    supervise_row = partial(
+        _supervise_in_worker, max_seq_len=max_seq_len, keep_examples=keep_examples
+    )
     queued = iter(rows)
-    pending: dict[asyncio.Future[Supervised | str], int] = {}
-    outcomes: dict[int, Supervised | str] = {}
+    pending: dict[asyncio.Future[_Rendered | str], int] = {}
+    outcomes: dict[int, _Rendered | str] = {}
     try:
         for index, row in islice(queued, workers):
-            pending[loop.run_in_executor(pool, supervise, row)] = index
+            pending[loop.run_in_executor(pool, supervise_row, row)] = index
         while pending:
             finished, _ = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
             for future in finished:
                 outcomes[pending.pop(future)] = future.result()
                 progress.advance()
                 for index, row in islice(queued, 1):
-                    pending[loop.run_in_executor(pool, supervise, row)] = index
+                    pending[loop.run_in_executor(pool, supervise_row, row)] = index
     except BrokenProcessPool as error:
         logger.warning(
             "%s: the rendering processes stopped (%s), so this process is now rendering the other %d rows",
@@ -329,14 +384,31 @@ async def _render_in_processes(
     return outcomes
 
 
-def _supervise(row: Row, renderer: TrainingRenderer | None, max_seq_len: int) -> Supervised | str:
+def _supervise(
+    row: Row,
+    renderer: AnyRenderer | None,
+    max_seq_len: int,
+    *,
+    keep_examples: bool = True,
+) -> _Rendered | str:
     """Return what ``row`` became, or the reason it was refused.
 
     Only the reason is kept, because the refusal's traceback would keep everything the
     row rendered alive until the split is done.
     """
     try:
-        return supervise(row, renderer, max_seq_len=max_seq_len)
+        if isinstance(row.example, DecisionExample):
+            return supervise_decision(
+                row,
+                renderer,  # pyright: ignore[reportArgumentType]
+                max_seq_len=max_seq_len,
+                keep_example=keep_examples,
+            )
+        return supervise(
+            row,
+            renderer,  # pyright: ignore[reportArgumentType]
+            max_seq_len=max_seq_len,
+        )
     except Refused as refusal:
         return str(refusal)
 
@@ -352,7 +424,7 @@ def _usable_cores() -> int:
     return os.cpu_count() or 1
 
 
-def _portable(renderer: TrainingRenderer | None) -> bool:
+def _portable(renderer: AnyRenderer | None) -> bool:
     """Return whether ``renderer`` can be copied into a worker.
 
     A custom renderer may not pickle, and its own ``__reduce__`` or ``__getstate__`` may
@@ -368,17 +440,19 @@ def _portable(renderer: TrainingRenderer | None) -> bool:
     return True
 
 
-_worker_renderer: TrainingRenderer | None = None
+_worker_renderer: AnyRenderer | None = None
 """A rendering worker's copy of the split's renderer, which is set once as the worker starts."""
 
 
-def _adopt(renderer: TrainingRenderer | None) -> None:
+def _adopt(renderer: AnyRenderer | None) -> None:
     global _worker_renderer
     _worker_renderer = renderer
 
 
-def _supervise_in_worker(row: Row, *, max_seq_len: int) -> Supervised | str:
-    return _supervise(row, _worker_renderer, max_seq_len)
+def _supervise_in_worker(
+    row: Row, *, max_seq_len: int, keep_examples: bool = True
+) -> _Rendered | str:
+    return _supervise(row, _worker_renderer, max_seq_len, keep_examples=keep_examples)
 
 
 class _Progress:
@@ -523,6 +597,9 @@ class Schedule:
         }
         if training.lr_schedule != "constant":
             contract["total_steps"] = self.total_steps
+        if training.loss == "slot_readout":
+            contract["loss"] = training.loss
+            contract["brier_weight"] = training.brier_weight
         return contract
 
 
@@ -530,7 +607,7 @@ class Schedule:
 class Plan:
     """Everything a run does before it provisions anything, which ``check`` prints."""
 
-    renderer: TrainingRenderer | None
+    renderer: AnyRenderer | None
     train: Split
     validation: Split
     digest: str
@@ -544,6 +621,8 @@ class Plan:
             if self.renderer
             else "Renderer: none, because the tokens format trains as written"
         ]
+        if training.loss == "slot_readout":
+            lines.append(f"Loss: slot_readout (brier_weight = {training.brier_weight:g}, row_mean)")
         lines += [*self.train.describe(), *self.validation.describe()]
         lines.append(
             f"Schedule: {self.schedule.total_steps} update(s), "
@@ -556,25 +635,27 @@ class Plan:
         return lines
 
 
-async def renderer_for(config: Config) -> TrainingRenderer | None:
-    """Build the renderer a chat dataset needs, or return ``None`` for a tokens dataset.
+async def renderer_for(config: Config) -> AnyRenderer | None:
+    """Build the renderer a chat or decision dataset needs, or return ``None`` for tokens.
 
     A tokens dataset is never rendered. Building the renderer may download the
     tokenizer, so it runs off the event loop.
     """
-    if config.data.format != "chat":
+    if config.data.format == "tokens":
         return None
+    if config.data.format == "decision":
+        return await see_through(in_thread(build_decision_renderer, config))
     return await see_through(in_thread(build_renderer, config))
 
 
-async def prepare(config: Config, renderer: TrainingRenderer | None = None) -> Plan:
-    """Run ``plan`` with the renderer a chat dataset needs, building it when none is given."""
+async def prepare(config: Config, renderer: AnyRenderer | None = None) -> Plan:
+    """Run ``plan`` with the renderer a chat or decision dataset needs, building it when none is given."""
     if renderer is None:
         renderer = await renderer_for(config)
     return await plan(config, renderer)
 
 
-async def plan(config: Config, renderer: TrainingRenderer | None) -> Plan:
+async def plan(config: Config, renderer: AnyRenderer | None) -> Plan:
     """Load, validate, render and schedule the whole dataset, without touching anything remote.
 
     A tokens dataset is never rendered, so it needs no renderer.
@@ -590,18 +671,38 @@ async def plan(config: Config, renderer: TrainingRenderer | None) -> Plan:
     budget = config.model.max_seq_len
     workers = data.render_workers
     train = await render_split(
-        "train", dataset.train, renderer, max_seq_len=budget, workers=workers
+        "train",
+        dataset.train,
+        renderer,
+        max_seq_len=budget,
+        workers=workers,
+        keep_examples=data.format == "decision",
     )
     if not train.sequences:
         raise ValueError("no training row can be trained:\n" + "\n".join(train.describe()))
     validation = await render_split(
-        "validation", dataset.validation, renderer, max_seq_len=budget, workers=workers
+        "validation",
+        dataset.validation,
+        renderer,
+        max_seq_len=budget,
+        workers=workers,
+        keep_examples=False,
     )
+    if data.format == "decision":
+        data_digest = decision_digest(
+            train.sequences,  # pyright: ignore[reportArgumentType]
+            validation.sequences,  # pyright: ignore[reportArgumentType]
+        )
+    else:
+        data_digest = digest(
+            train.sequences,  # pyright: ignore[reportArgumentType]
+            validation.sequences,  # pyright: ignore[reportArgumentType]
+        )
     return Plan(
         renderer,
         train,
         validation,
-        digest(train.sequences, validation.sequences),
+        data_digest,
         Schedule.of(len(train.sequences), config),
     )
 
@@ -663,8 +764,8 @@ def check_resume(resume: Manifest, data_digest: str, schedule: Schedule) -> None
     if changed:
         raise ValueError(
             f"{', '.join(changed)} changed since the checkpoint was written, which "
-            "changes which sequences each update trains or at what learning rate. "
-            "Resume with the run's own values"
+            "changes which sequences each update trains, at what learning rate or "
+            "with which loss. Resume with the run's own values"
         )
 
 
@@ -679,7 +780,7 @@ class Run:
         self,
         config: Config,
         trainer: TrainerPort,
-        renderer: TrainingRenderer | None,
+        renderer: AnyRenderer | None,
         *,
         resume: Manifest | None = None,
     ) -> None:
@@ -687,7 +788,8 @@ class Run:
 
         The composition root, ``sft.recipe``, builds the trainer, restores ``resume``'s
         state when there is one, and hands the trainer in. When ``renderer`` is ``None``
-        and the dataset is chat, the run builds the renderer as it prepares its data.
+        and the dataset is chat or decision, the run builds the renderer as it prepares
+        its data.
         """
         self.config = config
         self.out = run_record.new_run_directory(config.output.output_dir, config.output.run_name)
@@ -763,6 +865,8 @@ class Run:
             # Each datum is built as it is sent. Held for the whole dataset, the datums
             # would cost many times the memory of the sequences they are built from.
             train, validation = planned.train.sequences, planned.validation.sequences
+            is_decision = config.data.format == "decision"
+            decision_renderer = planned.renderer if is_decision else None
             await self.trainer.start()
             if run_id := self._loops_run_id():
                 logger.info("Loops run %s: %s", run_id, self.loops_url)
@@ -776,11 +880,39 @@ class Run:
             async def evaluate(at: int) -> dict[str, float]:
                 if not validation:
                     return {}
-                scored: Score = await self.trainer.evaluate(
-                    [sequence.datum() for sequence in validation]
-                )
-                logger.info("step %d: validation nll %.4f", at, scored.nll)
-                return {"val/nll": scored.nll, "val/trained_tokens": float(scored.trained_tokens)}
+                if is_decision:
+                    datums = pad_decision_batch(
+                        [
+                            sequence.prompt()
+                            for sequence in validation
+                            if isinstance(sequence, DecisionSequence)
+                        ]
+                    )
+                else:
+                    datums = [
+                        sequence.datum()
+                        for sequence in validation
+                        if isinstance(sequence, SupervisedSequence)
+                    ]
+                scored: Score = await self.trainer.evaluate(datums)
+                if (
+                    scored.loss is not None
+                    and scored.brier is not None
+                    and scored.accuracy is not None
+                ):
+                    ece_part = f", ece {scored.ece:.4f}" if scored.ece is not None else ""
+                    logger.info(
+                        "step %d: validation loss %.4f (nll %.4f, brier %.4f, acc %.1f%%%s)",
+                        at,
+                        scored.loss,
+                        scored.nll,
+                        scored.brier,
+                        100.0 * scored.accuracy,
+                        ece_part,
+                    )
+                else:
+                    logger.info("step %d: validation nll %.4f", at, scored.nll)
+                return _val_gauges(scored)
 
             if step == 0 and validation:
                 # This scores before any update, at step -1. It is the curve's origin,
@@ -790,7 +922,27 @@ class Run:
                     sink.log(baseline, -1, baseline.keys())
             every = config.eval.every_steps
             while step < schedule.total_steps:
-                batch = [train[index].datum() for index in schedule.batch(step)]
+                indices = schedule.batch(step)
+                if is_decision:
+                    assert decision_renderer is not None
+                    epoch_index = step // schedule.steps_per_epoch
+                    batch = await see_through(
+                        in_thread(
+                            render_decision_batch,
+                            train,  # pyright: ignore[reportArgumentType]
+                            indices,
+                            decision_renderer,  # pyright: ignore[reportArgumentType]
+                            seed=config.data.shuffle_seed,
+                            epoch=epoch_index,
+                            max_seq_len=config.model.max_seq_len,
+                        )
+                    )
+                else:
+                    batch = [
+                        sequence.datum()
+                        for index in indices
+                        if isinstance((sequence := train[index]), SupervisedSequence)
+                    ]
                 update = await self.trainer.update(step, batch, schedule.learning_rate(step))
                 applied = step
                 final = step == schedule.total_steps - 1
@@ -848,17 +1000,36 @@ class Run:
         }
         with (self.out / "steps.jsonl").open("a") as handle:
             handle.write(json.dumps(record, allow_nan=False) + "\n")
-        validation = f" val {gauges['val/nll']:.4f}" if "val/nll" in gauges else ""
-        logger.info(
-            "step %d: nll %.4f%s lr %.3g (%d sequences, %d trained tokens, %.1fs)",
-            update.step,
-            update.score.nll,
-            validation,
-            update.learning_rate,
-            update.sequences,
-            update.score.trained_tokens,
-            update.seconds,
-        )
+        if (
+            update.score.loss is not None
+            and update.score.brier is not None
+            and update.score.accuracy is not None
+        ):
+            validation = f" val_loss {gauges['val/loss']:.4f}" if "val/loss" in gauges else ""
+            logger.info(
+                "step %d: loss %.4f (nll %.4f, brier %.4f, acc %.1f%%)%s lr %.3g (%d rows, %.1fs)",
+                update.step,
+                update.score.loss,
+                update.score.nll,
+                update.score.brier,
+                100.0 * update.score.accuracy,
+                validation,
+                update.learning_rate,
+                update.sequences,
+                update.seconds,
+            )
+        else:
+            validation = f" val {gauges['val/nll']:.4f}" if "val/nll" in gauges else ""
+            logger.info(
+                "step %d: nll %.4f%s lr %.3g (%d sequences, %d trained tokens, %.1fs)",
+                update.step,
+                update.score.nll,
+                validation,
+                update.learning_rate,
+                update.sequences,
+                update.score.trained_tokens,
+                update.seconds,
+            )
 
     def _check_resume(self, data_digest: str, schedule: Schedule) -> None:
         assert self._resume is not None
@@ -898,6 +1069,19 @@ class Run:
             logger.error("Run %s at step %d: %s", status, step, record["error"])
 
 
+def _val_gauges(scored: Score) -> dict[str, float]:
+    gauges = {"val/nll": scored.nll, "val/trained_tokens": float(scored.trained_tokens)}
+    if scored.brier is not None:
+        gauges["val/brier"] = scored.brier
+    if scored.loss is not None:
+        gauges["val/loss"] = scored.loss
+    if scored.accuracy is not None:
+        gauges["val/accuracy"] = scored.accuracy
+    if scored.ece is not None:
+        gauges["val/ece"] = scored.ece
+    return gauges
+
+
 def _gauges(update: Update, epoch: float) -> dict[str, float]:
     gauges = {
         "train/nll": update.score.nll,
@@ -908,5 +1092,11 @@ def _gauges(update: Update, epoch: float) -> dict[str, float]:
         "train/epoch": epoch,
         "time/update_seconds": update.seconds,
     }
+    if update.score.brier is not None:
+        gauges["train/brier"] = update.score.brier
+    if update.score.loss is not None:
+        gauges["train/loss"] = update.score.loss
+    if update.score.accuracy is not None:
+        gauges["train/accuracy"] = update.score.accuracy
     gauges.update({f"optim/{name}": value for name, value in update.optimizer.items()})
     return gauges

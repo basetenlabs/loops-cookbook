@@ -292,3 +292,18 @@ async def test_a_dedicated_run_ignores_serverless_availability_and_prices(loops)
     line = await check_served_model(ModelSettings(lora_rank=32, base_model=NEMOTRON))
 
     assert line == f"Loops model: {NEMOTRON}; max_seq_len model default (enabled up to 262144)"
+
+
+@pytest.mark.parametrize("use_case", ["sft", "rl"])
+async def test_check_served_model_passes_use_case_query_parameter(loops, use_case):
+    loops.models = [served("baselabs/groundhog-1", limit=131072)]
+
+    line = await check_served_model(
+        ModelSettings(lora_rank=32, base_model="baselabs/groundhog-1", max_seq_len=2048),
+        use_case=use_case,
+    )
+
+    assert line == "Loops model: baselabs/groundhog-1; max_seq_len 2048 (enabled up to 131072)"
+    [request] = loops.requests
+    assert (request.method, str(request.url)) == ("GET", f"{CAPABILITIES_URL}?use_case={use_case}")
+    assert request.headers["Authorization"] == "Api-Key key"
