@@ -274,7 +274,7 @@ def test_loops_check_prints_the_sft_report(tmp_path, monkeypatch, capsys):
 def test_a_failed_rl_check_still_says_whether_loops_serves_the_model(tmp_path, monkeypatch, capsys):
     from loops_cookbook.rl import recipe
 
-    async def served(model, *, serverless):
+    async def served(model, *, serverless, use_case=None):
         return "Loops serves m"
 
     def assemble(*args, **kwargs):

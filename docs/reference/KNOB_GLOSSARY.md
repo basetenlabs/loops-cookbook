@@ -365,7 +365,7 @@ An SFT config, `recipe = "sft"`, has its own TOML. Its `[model]`, `[compute]` an
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
-| `format` | `chat` \| `tokens` | `"chat"` | The contract that every row meets. chat rows are OpenAI chat fine-tuning JSONL. The cookbook renders them with the model's template, which decides the targets. tokens rows give input_ids and 0/1 weights, and they train as given. Nothing checks that their targets are the model's own tokens. |
+| `format` | `chat` \| `tokens` \| `decision` | `"chat"` | The contract that every row meets. chat rows are OpenAI chat fine-tuning JSONL. The cookbook renders them with the model's template, which decides the targets. tokens rows give input_ids and 0/1 weights, and they train as given. Nothing checks that their targets are the model's own tokens. decision rows give a state, a typed question (choice, noul or score) and a target distribution over its options, and train with the slot_readout loss. |
 | `train` | string | *required* | The training rows, as JSONL with one row per line in the format that [data] format names. The path is relative to this config file, or to the shell's directory when it is passed as a command-line flag. |
 | `validation` | string | `None` | Held-out rows in the same format, which the run scores for validation negative log-likelihood (NLL). The path resolves like train. Set this or validation_fraction. Set neither for no validation. |
 | `validation_fraction` | number, > 0 | `None` | Hold out this fraction of the training rows for validation, instead of reading a separate file. shuffle_seed chooses the rows. |
@@ -391,7 +391,9 @@ An SFT config, `recipe = "sft"`, has its own TOML. Its `[model]`, `[compute]` an
 | `warmup_steps` | integer, ≥ 0 | *required* | The number of updates over which the learning rate rises linearly to its peak. 0 starts at the peak. |
 | `batch_size` | integer, ≥ 1 | *required* | The number of training sequences in each optimizer update. A conversation is usually one sequence. It becomes one sequence per trained turn when its template renders history differently from how each turn was generated. |
 | `epochs` | integer, ≥ 1 | *required* | The number of passes over the training sequences. |
-| `loss_aggregation` | `sum` \| `token_mean` | `"sum"` | How the loss combines each update's trained tokens. sum is Loops' default, and it does not divide. token_mean divides by the number of trained tokens in the update. |
+| `loss` | `cross_entropy` \| `slot_readout` | `"cross_entropy"` | The Loops loss function. cross_entropy is standard next-token cross-entropy for chat and tokens datasets. slot_readout reads a single categorical distribution over up to 256 option tokens at the final prompt position, for decision datasets. |
+| `brier_weight` | number, ≥ 0 | `None` | The weight on the Brier calibration penalty for slot_readout. Each row's loss is cross_entropy + brier_weight * brier. slot_readout requires it. 1.0 matches the Base Labs recipe, and 0.0 turns the Brier term off. cross_entropy requires it unset. |
+| `loss_aggregation` | `sum` \| `token_mean` \| `row_mean` | `"sum"` | How the loss combines each update's targets. For cross_entropy, sum is Loops' default and does not divide, while token_mean divides by the number of trained tokens in the update. For slot_readout, set row_mean, because Loops averages the loss over the rows in the batch. |
 
 ## SFT `[eval]`
 

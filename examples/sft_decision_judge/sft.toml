@@ -1,0 +1,44 @@
+# Multi-type decision model judge trained on nvidia/HelpSteer2:
+# - score (ordinal 0..4 helpfulness and correctness rubrics, never shuffled)
+# - choice with metadata.fixed_order = true (multi-rater human preference soft labels)
+# - noul (binary ship-gate, shuffled per epoch)
+# - structured JSON states with long contexts up to max_seq_len = 32768
+
+recipe = "sft"
+
+[model]
+base_model = "baselabs/groundhog-1"
+lora_rank = 32
+max_seq_len = 32768
+
+[data]
+format = "decision"
+train = "data/train.jsonl"
+validation = "data/validation.jsonl"
+shuffle_seed = 0
+
+[training]
+max_steps = 0
+loss = "slot_readout"
+brier_weight = 1.0
+loss_aggregation = "row_mean"
+learning_rate = 1e-4
+adam_epsilon = 1e-8
+grad_clip_norm = 1.0
+lr_schedule = "cosine"
+warmup_steps = 8
+batch_size = 64
+epochs = 1
+
+[eval]
+every_steps = 25
+
+[compute]
+scope = "dedicated"
+keep_run = false
+
+[output]
+run_name = "sft-decision-judge"
+trainer_checkpoint_every = 50
+sampler_checkpoint_every = 0
+checkpoint_ttl_seconds = 0

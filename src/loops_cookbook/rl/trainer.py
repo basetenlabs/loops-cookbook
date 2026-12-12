@@ -188,6 +188,8 @@ class RoutesRequired(RuntimeError):
 class Trainer(LoopsTrainer):
     """One Loops run, which is a LoRA trainer and its paired sampler."""
 
+    use_case = "rl"
+
     def __init__(
         self,
         config: Config,

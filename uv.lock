@@ -297,6 +297,7 @@ source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
     { name = "baseten-loops" },
+    { name = "baseten-loops-wire-types" },
     { name = "httpx2" },
     { name = "numpy" },
     { name = "pillow" },
@@ -363,6 +364,7 @@ requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.4" },
     { name = "baseten-loops", specifier = ">=0.39.0,<0.40" },
     { name = "baseten-loops", extras = ["torch"], marker = "extra == 'custom-loss'", specifier = ">=0.39.0,<0.40" },
+    { name = "baseten-loops-wire-types", specifier = ">=0.1.3,<0.2" },
     { name = "blaxel", marker = "extra == 'blaxel'", specifier = ">=0.4.20,<0.5" },
     { name = "blaxel", marker = "extra == 'harbor-blaxel'", specifier = ">=0.4.20,<0.5" },
     { name = "daytona", marker = "extra == 'daytona'", specifier = ">=0.220.0,<0.227" },
@@ -406,17 +408,17 @@ dev = [
 
 [[package]]
 name = "baseten-loops-wire-types"
-version = "0.1.2"
+version = "0.1.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/10/63/be0321b7c5953fcce9f0ab789a0a05c44aa1b8d026e45fa6ccb89042c845/baseten_loops_wire_types-0.1.2-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:4d0138c1e090b990374b83d1929df610d8e18bfb147ad300de6f20f054c4d651", size = 533791, upload-time = "2026-12-03T00:44:48.264Z" },
-    { url = "https://files.pythonhosted.org/packages/57/4b/e5d9242fd8adc03b462e4f020a26d61e6b0d2a2d37232ea758ae01598057/baseten_loops_wire_types-0.1.2-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:d44dcc3806adbd58c92277174be0fd2fba2ea3f97858bfb95f40b70ca47c72a4", size = 553895, upload-time = "2026-12-03T00:44:49.393Z" },
-    { url = "https://files.pythonhosted.org/packages/20/69/7b303a22882e9515235ab02412645967836123222b70d062734f2b0b6ff3/baseten_loops_wire_types-0.1.2-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:58fb5dcedb585b7f0b28b0dcbb2d5a64ed82fc5e7a9b0be12405b0eaa779cda7", size = 593770, upload-time = "2026-12-03T00:44:50.453Z" },
-    { url = "https://files.pythonhosted.org/packages/d7/71/d1c05aa2cd05e6be63b4281fb047f5a4a64548e76ac0f55fb9aa9feea366/baseten_loops_wire_types-0.1.2-cp311-abi3-win_amd64.whl", hash = "sha256:9cdfa3cc757cd16bd0a3a6e3adb223071df2aadad486976f12e6671ab91a2300", size = 505352, upload-time = "2026-12-03T00:44:51.911Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/6e/319083b12918d7fdb3285813f6d2275e1a94e98309317aa42f2da7c6494e/baseten_loops_wire_types-0.1.3-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:17ac069e34835fcf687fff095ab6428ebab143072146dfe134b988514d697b1e", size = 533828, upload-time = "2026-12-08T22:31:44.989Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/d5/6ba4857e0d30b12395c7fd76d902fdd88a61131e70f5960d654cc36b0730/baseten_loops_wire_types-0.1.3-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:88c70a038a6fdf21d84a62b70662024cc289ed38fbb8c73476a4651f0c241be4", size = 554322, upload-time = "2026-12-08T22:31:46.199Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/28/8bdc2aa424f8bd0ca5cba9de75440442fe04475a59fdc4bf77be373d2d91/baseten_loops_wire_types-0.1.3-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:516b6fb3fcb34866e85b2baffe094a3f172bc015a5d3fac0f079c5f1d2cb25dd", size = 593581, upload-time = "2026-12-08T22:31:47.525Z" },
+    { url = "https://files.pythonhosted.org/packages/b1/b6/d314cc358cddf9cbac529bba72e30fdb53566a57755fa154aa3b9cf69390/baseten_loops_wire_types-0.1.3-cp311-abi3-win_amd64.whl", hash = "sha256:6ed98f5a541807d41e80a23b8f6db6df18e5ba5557cac9958deac85dff98e0b7", size = 505222, upload-time = "2026-12-08T22:31:48.787Z" },
 ]
 
 [[package]]

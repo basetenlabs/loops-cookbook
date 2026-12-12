@@ -271,9 +271,9 @@ def test_check_names_where_the_renderer_comes_from(tokenizer_name, renderer, sou
 
 @pytest.mark.parametrize("model", sorted(COOKBOOK_RENDERERS))
 def test_each_listed_model_names_a_renderer_factory_that_imports(model):
-    from loops_cookbook.llm.factory import _import_factory
+    from loops_cookbook.llm.factory import import_factory
 
-    assert callable(_import_factory(COOKBOOK_RENDERERS[model]))
+    assert callable(import_factory(COOKBOOK_RENDERERS[model]))
 
 
 def test_a_listed_model_is_matched_whatever_its_case():

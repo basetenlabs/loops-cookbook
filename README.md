@@ -47,6 +47,8 @@ is, so you can watch it train before you change it.
 | Your own episodes, step by step | [examples/episode_basics](examples/episode_basics/) | Small episodes show scoring on the host, a shared sandbox and a separate verifier. |
 | SFT on tool-use conversations | [examples/sft_tool_use](examples/sft_tool_use/) | A small synthetic dataset teaches a model to call one tool. |
 | SFT on real agent trajectories | [examples/sft_toucan](examples/sft_toucan/) | The model trains on 2,000 conversations from Hugging Face, then the base model and the adapter are compared on held-out conversations. |
+| SFT for calibrated decision models | [examples/sft_decision](examples/sft_decision/) | A decision model learns calibrated soft probability distributions over `choice` and `noul` options with the `slot_readout` loss. |
+| SFT for multi-type decision judges | [examples/sft_decision_judge](examples/sft_decision_judge/) | A decision judge trains on HelpSteer2 ordinal `score`, `fixed_order` pairwise `choice` soft labels and `noul` ship-gates at 32k context. |
 
 The [examples index](examples/README.md) lists the model that each example trains.
 
