@@ -34,7 +34,12 @@ import numpy as np
 from baseten.loops import ServiceClient
 from baseten.loops.models import ModelInput, SamplingParams
 
-from loops_cookbook.cli import config_directory, configure_logging, load_environment
+from loops_cookbook.cli import (
+    config_directory,
+    configure_logging,
+    load_environment,
+    make_config_dir_importable,
+)
 from loops_cookbook.sft import (
     DecisionPrompt,
     Refused,
@@ -123,9 +128,14 @@ async def main() -> None:
     parser.add_argument("--limit", type=int, default=0, help="Rows to score. 0 scores them all.")
     parser.add_argument("--concurrency", type=int, default=32)
     args = parser.parse_args()
+    if args.concurrency < 1:
+        parser.error("--concurrency must be at least 1")
     # The SDK logs each sampler's ID as it provisions it.
     configure_logging(verbose=False, style="plain")
-    load_environment(config_directory(args.config))
+    directory = config_directory(args.config)
+    load_environment(directory)
+    # A custom renderer named by the config lives beside it, as in training.
+    make_config_dir_importable(directory)
     config = load_config(args.config)
     assert config.data.validation, "evaluate needs [data] validation"
     assert config.training.brier_weight is not None, "evaluate needs a slot_readout config"
@@ -143,6 +153,8 @@ async def main() -> None:
             print(f"Skipping {row.name}: {refusal}")
             continue
         cases.append((row.name, sequence.prompt()))
+    if not cases:
+        raise SystemExit("No validation rows to score, so no sampler was started.")
 
     service = ServiceClient(availability_model="spot" if config.compute.spot_job else "standard")
     # Fail on a wrong adapter path before the base sampler starts billing.
