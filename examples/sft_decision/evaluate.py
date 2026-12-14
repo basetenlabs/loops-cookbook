@@ -20,7 +20,9 @@ it reached the sampler, and `boundary_echoed` counts those replies. The sampler 
 processed logprobs, so every request samples at temperature 1 with no truncation.
 
 Both samplers bill while they are up, and the script deactivates them on the way out.
-Results go to evaluation.json beside this file, with one record per row and model.
+Results go to evaluation.json beside this file, with one record per row and model. The
+script writes the file after each model, so the base model's scores survive a failure
+on the adapter.
 """
 
 from __future__ import annotations
@@ -163,6 +165,7 @@ async def main() -> None:
     # Fail on a wrong adapter path before the base sampler starts billing.
     await service.get_checkpoint_async(args.adapter)
     summaries, records, samplers = {}, [], {}
+    summary = {"adapter": args.adapter, "rows": len(cases), "scores": summaries}
     try:
         for label, base_model, model_path in (
             ("base", config.model.base_model, None),
@@ -180,14 +183,16 @@ async def main() -> None:
                 concurrency=args.concurrency,
             )
             records.extend(scored)
+            # Written after each model, so a failure on the adapter keeps the base scores.
+            (HERE / "evaluation.json").write_text(
+                json.dumps({**summary, "records": records}, indent=2)
+            )
             await deactivate(label, samplers[label])
             del samplers[label]
     finally:
         for label, sampler in samplers.items():
             await deactivate(label, sampler)
 
-    summary = {"adapter": args.adapter, "rows": len(cases), "scores": summaries}
-    (HERE / "evaluation.json").write_text(json.dumps({**summary, "records": records}, indent=2))
     print(json.dumps(summary, indent=2))
 
 

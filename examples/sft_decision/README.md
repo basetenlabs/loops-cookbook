@@ -75,8 +75,9 @@ each option label's logprob at the final prompt position. Each request passes th
 state/question boundary, so the sampler can attend over the prompt the way the trainer
 does. The script scores the readouts the way training scores validation. It prints
 `loss`, `nll`, `brier`, `accuracy` and `ece` for both models. It writes per-row
-probabilities to `evaluation.json` beside the script. Pass `--limit N` to read only the
-first `N` validation rows.
+probabilities to `evaluation.json` beside the script. It writes the file after each
+model, so a failure on the adapter keeps the base model's scores. Pass `--limit N` to
+read only the first `N` validation rows.
 
 The script also prints `boundary_echoed`, the number of replies that echoed the
 boundary back. An echo shows that the boundary reached the sampler. It doesn't show how
