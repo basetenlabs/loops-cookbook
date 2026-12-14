@@ -15,6 +15,7 @@ from typing import NoReturn
 import httpx2 as httpx
 from baseten.loops.models import EncodedTextChunk, TensorData
 
+from loops_cookbook import DISTRIBUTION, __version__
 from loops_cookbook.llm.rendering import ParsedReply
 from loops_cookbook.rl.trainer import StepReport
 from loops_cookbook.trainer import Capacity
@@ -87,6 +88,13 @@ class FakeSamplingClient:
 
 
 CAPABILITIES_URL = "https://api.baseten.co/v1/loops/capabilities"
+
+
+def names_the_cookbook(request: httpx.Request) -> bool:
+    """Whether ``request``'s User-Agent names the cookbook and its version ahead of the SDK."""
+    return request.headers["User-Agent"].startswith(f"{DISTRIBUTION}/{__version__} baseten-loops/")
+
+
 """Where the SDK asks Loops what it serves, at its default base URL."""
 
 
