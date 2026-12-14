@@ -80,7 +80,10 @@ async def evaluate(label: str, sampler, cases, *, brier_weight: float, concurren
         async with limit:
             return await read_out(sampler, case[1])
 
-    results = await asyncio.gather(*(one(case) for case in cases))
+    # A failed row cancels the rest and waits for them, so no request outlives the sampler.
+    async with asyncio.TaskGroup() as group:
+        tasks = [group.create_task(one(case)) for case in cases]
+    results = [task.result() for task in tasks]
     readouts = [
         (logprobs, np.array(prompt.target))
         for (_, prompt), (logprobs, _) in zip(cases, results, strict=True)
