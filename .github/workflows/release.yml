@@ -81,7 +81,8 @@ jobs:
 
       - uses: chainguard-actions/astral-sh-setup-uv@ea3c922ff6ab7051ba1a202db24215b7536b429e # v7.6.0
         with:
-          enable-cache: true
+          version: "0.13.14" # a known uv, not the newest release
+          enable-cache: false # a release build never restores a cache
 
       - run: uv sync --locked --extra harbor-blaxel --extra harbor-daytona --extra wandb
       - run: uv run --locked ruff check src tests patterns examples tasks scripts
@@ -103,7 +104,10 @@ jobs:
             exit 1
           fi
           echo "SETUPTOOLS_SCM_PRETEND_VERSION=${TAG#v}" >> "$GITHUB_ENV"
-      - run: uv build
+      # Hatchling, its plugins and their dependencies come from build-constraints.txt,
+      # pinned by hash, not the newest releases on PyPI. Regenerate it with the command
+      # at its top after changing build-requirements.in.
+      - run: uv build --build-constraint build-constraints.txt --require-hashes
 
       # The release states the versions it was tested with. This is the lock; the two
       # ends of the ranges come from dependency-ranges.
@@ -118,7 +122,9 @@ jobs:
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          uv run --no-project --with packaging python - "$TAG" <<'PY'
+          # packaging comes from the locked environment synced above, not a fresh
+          # download into the job that builds dist/.
+          uv run --no-sync python - "$TAG" <<'PY'
           import pathlib, sys
           from packaging.version import Version
           tag = sys.argv[1]

@@ -84,7 +84,8 @@ loops = "loops_cookbook.command:main"
 
 [build-system]
 # Hatchling 1.26 is the first to write the license metadata from `license` and
-# `license-files`.
+# `license-files`. The release build installs the exact, hashed versions in
+# build-constraints.txt.
 requires = ["hatchling>=1.26", "hatch-vcs", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
 

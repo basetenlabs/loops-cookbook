@@ -1,0 +1,5 @@
+# Build requirements for the release build (release.yml), pinned with hashes in
+# build-constraints.txt. They must satisfy [build-system] requires in pyproject.toml.
+hatchling==1.33.0
+hatch-vcs==0.5.0
+hatch-fancy-pypi-readme==25.1.0
