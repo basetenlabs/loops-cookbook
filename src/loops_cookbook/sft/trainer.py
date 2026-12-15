@@ -112,11 +112,7 @@ def score_decision(
         )
     if not datums:
         raise ValueError("no decision datums to score")
-    ce_total = 0.0
-    brier_total = 0.0
-    correct_total = 0.0
-    confidences: list[float] = []
-    corrects: list[float] = []
+    readouts: list[tuple[np.ndarray, np.ndarray]] = []
     for datum, outputs in zip(datums, output.loss_fn_outputs, strict=True):
         targets = np.asarray(datum.loss_fn_inputs["target_tokens"].data, dtype=np.int64).reshape(-1)
         weights = np.asarray(datum.loss_fn_inputs["weights"].data, dtype=np.float64).reshape(-1)
@@ -126,12 +122,36 @@ def score_decision(
         valid = targets != IGNORE_INDEX
         if not valid.any():
             raise ValueError("decision datum has no valid option slots")
-        slot_lp = raw[valid]
-        target = weights[valid]
-        if not np.isfinite(slot_lp).all():
-            raise RuntimeError("Loops returned no finite logprob for a valid option slot")
+        readouts.append((raw[valid], weights[valid]))
+    return score_readouts(readouts, brier_weight=brier_weight, with_ece=with_ece)
+
+
+def score_readouts(
+    readouts: Sequence[tuple[np.ndarray, np.ndarray]],
+    *,
+    brier_weight: float,
+    with_ece: bool = False,
+) -> Score:
+    """Score decision rows from each row's option logprobs and target distribution.
+
+    Each readout is ``(option logprobs, target)``, aligned by option. The logprobs need
+    not be normalized over the options, because they are renormalized here. The trainer
+    and a sampler readout are scored by this one function, so their numbers compare.
+    """
+    if not readouts:
+        raise ValueError("no decision rows to score")
+    ce_total = 0.0
+    brier_total = 0.0
+    correct_total = 0.0
+    confidences: list[float] = []
+    corrects: list[float] = []
+    for slot_lp, target in readouts:
+        if len(slot_lp) != len(target) or not len(target):
+            raise ValueError("a decision readout needs one logprob per target option")
         if not np.isfinite(target).all():
-            raise ValueError("decision datum has non-finite target weights")
+            raise ValueError("a decision readout has non-finite target weights")
+        if not np.isfinite(slot_lp).all():
+            raise RuntimeError("a decision readout has no finite logprob for an option")
         log_probs = slot_lp - _logsumexp(slot_lp)
         probs = np.exp(log_probs)
         ce_total -= float(np.dot(target, log_probs))
@@ -142,7 +162,7 @@ def score_decision(
         if with_ece:
             confidences.append(float(probs[predicted]))
             corrects.append(hit)
-    count = len(datums)
+    count = len(readouts)
     mean_nll = ce_total / count
     mean_brier = brier_total / count
     mean_loss = mean_nll + brier_weight * mean_brier

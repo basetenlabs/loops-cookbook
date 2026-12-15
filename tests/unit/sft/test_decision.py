@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import math
@@ -39,6 +40,7 @@ from loops_cookbook.sft.trainer import (
     Update,
     expected_calibration_error,
     score_decision,
+    score_readouts,
 )
 
 
@@ -431,6 +433,46 @@ def test_score_decision_masks_padded_zeroes_and_computes_ce_brier_acc_and_ece():
     assert measured.ece == pytest.approx(expected_ece, rel=1e-5)
 
 
+def test_a_sampler_readout_scores_the_same_as_the_trainer_output_for_the_same_rows():
+    # A sampler reports full-vocabulary logprobs, so its option logprobs do not sum to 1.
+    # Scoring them must give the trainer's numbers for the same option distribution.
+    prompts = [
+        DecisionPrompt(
+            input_ids=(1, 2, 3),
+            slot_ids=(10, 11),
+            target=(0.8, 0.2),
+            labels=("yes", "no"),
+            prefix_len=1,
+        ),
+        DecisionPrompt(
+            input_ids=(1, 2, 3, 4),
+            slot_ids=(10, 11, 12),
+            target=(0.0, 1.0, 0.0),
+            labels=("a", "b", "c"),
+            prefix_len=2,
+        ),
+    ]
+    trainer_lp = (
+        [math.log(0.75), math.log(0.25), 0.0],
+        [math.log(0.6), math.log(0.3), math.log(0.1)],
+    )
+    trained = score_decision(
+        pad_decision_batch(prompts), _fb_output(*trainer_lp), brier_weight=1.0, with_ece=True
+    )
+
+    sampler_lp = [
+        np.array([math.log(0.75 * 0.4), math.log(0.25 * 0.4)]),
+        np.array([math.log(0.6 * 0.9), math.log(0.3 * 0.9), math.log(0.1 * 0.9)]),
+    ]
+    served = score_readouts(
+        [(lp, np.array(p.target)) for lp, p in zip(sampler_lp, prompts, strict=True)],
+        brier_weight=1.0,
+        with_ece=True,
+    )
+
+    assert dataclasses.astuple(served) == pytest.approx(dataclasses.astuple(trained))
+
+
 def test_score_decision_refuses_non_finite_valid_slot_logprob():
     prompt = DecisionPrompt(
         input_ids=(1, 2, 3),
@@ -442,6 +484,13 @@ def test_score_decision_refuses_non_finite_valid_slot_logprob():
     datums = pad_decision_batch([prompt])
     with pytest.raises(RuntimeError, match="no finite logprob"):
         score_decision(datums, _fb_output([None, -1.0]), brier_weight=1.0)
+
+
+@pytest.mark.parametrize("logprob", [-np.inf, np.nan])
+def test_a_readout_with_a_non_finite_option_logprob_is_refused(logprob):
+    readout = (np.array([logprob, -1.0]), np.array([1.0, 0.0]))
+    with pytest.raises(RuntimeError, match="no finite logprob"):
+        score_readouts([readout], brier_weight=1.0, with_ece=True)
 
 
 def test_expected_calibration_error_handles_perfect_calibration_and_boundary_one():
