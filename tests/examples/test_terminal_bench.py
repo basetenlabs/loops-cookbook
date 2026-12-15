@@ -4,6 +4,7 @@
 Its model is faked at the conversation, so each test scripts the replies.
 """
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -14,6 +15,8 @@ import terminal_agent
 import yaml
 from support.builders import services_for
 from terminal_agent import TerminalAgent
+
+from loops_cookbook.resources import SandboxGone
 
 JOB = Path(__file__).resolve().parents[2] / "examples" / "terminal_bench" / "harbor.yaml"
 OPTIONS = yaml.safe_load(JOB.read_text())["agents"][0]["kwargs"]
@@ -137,3 +140,27 @@ async def test_a_tool_error_is_capped_like_any_other_tool_output(terminal):
         m for m in ran.generate.await_args_list[-1].kwargs["messages"] if m.get("role") == "tool"
     )
     assert len(json.loads(tool_message["content"])["error"]) <= 64
+
+
+async def test_lost_sandbox_cancels_and_awaits_other_commands(terminal):
+    started = asyncio.Event()
+    cleaned_up = asyncio.Event()
+    lost = SandboxGone("test")
+
+    async def execute(command, **kwargs):
+        if command == "lost":
+            await started.wait()
+            raise lost
+        started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            await asyncio.sleep(0)
+            cleaned_up.set()
+            raise
+
+    calls = [NS(name="bash", arguments={"command": cmd}, id=cmd) for cmd in ("lost", "blocked")]
+    with pytest.raises(SandboxGone) as exc:
+        await terminal([_reply(tool_calls=calls)], NS(exec=execute))
+    assert exc.value is lost
+    assert cleaned_up.is_set()

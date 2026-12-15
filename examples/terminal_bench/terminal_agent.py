@@ -187,7 +187,14 @@ class TerminalAgent(LoopsAgent):
             if not response.tool_calls:
                 status = "completed"
                 break
-            messages.extend(await asyncio.gather(*(execute(c) for c in response.tool_calls)))
+            commands = [asyncio.create_task(execute(call)) for call in response.tool_calls]
+            try:
+                messages.extend(await asyncio.gather(*commands))
+            except SandboxGone:
+                for command in commands:
+                    command.cancel()
+                await asyncio.gather(*commands, return_exceptions=True)
+                raise
         context.metadata = {
             **(context.metadata or {}),
             "termination_reason": status,
