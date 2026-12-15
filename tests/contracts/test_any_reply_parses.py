@@ -120,13 +120,24 @@ MUSE = [
 def muse_tokenizer():
     from .test_muse_spark_extension import MODEL, REVISION
 
-    try:
-        return pinned_tokenizer(MODEL, REVISION, "LOOPS_MUSE_TOKENIZER_CACHE")
-    except OSError as error:  # a gated repo this token cannot read
-        pytest.skip(f"{MODEL} is not readable: {type(error).__name__}")
+    return pinned_tokenizer(MODEL, REVISION, "LOOPS_MUSE_TOKENIZER_CACHE")
 
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_any_muse_reply_parses(muse_tokenizer, seed):
     renderer = create_renderer(muse_tokenizer.name_or_path, tokenizer=muse_tokenizer)
     _never_raises(muse_tokenizer, renderer, MUSE, ("", "plan<|message|>"), seed)
+
+
+INKLING2 = [
+    "<|message_model|>", "<|content_thinking|>", "<|content_text|>", "<|end_message|>",
+    "<|content_invoke_tool_json|>", "<|content_model_end_sampling|>", "<|message_user|>",
+    "<|message_tool|>", "bash", '{"name":"bash","args":{"command":"ls"}}', '{"name":',
+    '"args":', "{", "}", '{"name":"rm","args":{}}',
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_any_inkling2_reply_parses(inkling2_tokenizer, seed):
+    renderer = create_renderer(inkling2_tokenizer.name_or_path, tokenizer=inkling2_tokenizer)
+    _never_raises(inkling2_tokenizer, renderer, INKLING2, ("", "<|message_model|>"), seed)

@@ -149,6 +149,10 @@ them.
 Say what format you want in the messages too. The constraint only removes tokens that
 would break it.
 
+Muse Spark Open refuses structured outputs, by either route. vLLM's Muse reasoning parser
+never starts the constraint on an answer to the user, so the sampler would leave the
+answer unconstrained.
+
 Use a constraint with thinking turned off. The constraint holds from the first sampled
 token, so with thinking on, it replaces the reasoning, and the reply parses as
 reasoning with empty content. The logprobs that Loops records for a constrained

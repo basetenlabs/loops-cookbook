@@ -19,10 +19,11 @@ from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from enum import StrEnum
 from functools import partial
-from typing import Any, NoReturn
+from typing import Any, ClassVar, Literal, NoReturn
 
 import httpx2 as httpx
 from baseten.loops import (
+    ServerCapabilities,
     ServerlessPricing,
     ServiceClient,
     SupportedModel,
@@ -96,14 +97,48 @@ _CAPABILITIES_TIMEOUT = 15.0
 """Seconds the capabilities request may take. Opening the session does not count toward it."""
 
 
+def loops_api(service: ServiceClient, timeout: float) -> tuple[httpx.AsyncClient, str]:
+    """Return a client that authenticates as ``service`` does, and its Loops API root.
+
+    ``baseten-loops`` has no public call for a few requests the cookbook needs, so this
+    reads the SDK's private base URL, headers and auth. It is the only place that does.
+    A renamed attribute raises here, so an SDK bump that renames one fails the tests
+    that check served models and deactivate resources.
+    """
+    client = httpx.AsyncClient(auth=service._auth, timeout=timeout, headers=service._headers())
+    return client, f"{service._base_url}/v1/loops"
+
+
+async def _fetch_capabilities(
+    service: ServiceClient, use_case: Literal["rl", "sft"] | None
+) -> ServerCapabilities:
+    """Query ``GET /v1/loops/capabilities``, scoped to ``use_case`` when one is given.
+
+    Without a use case, Loops answers for RL, which leaves out models that only train.
+    ``baseten-loops`` 0.39's ``get_server_capabilities_async`` cannot pass one.
+    """
+    if use_case is None:
+        return await service.get_server_capabilities_async()
+    http, api = loops_api(service, _CAPABILITIES_TIMEOUT)
+    async with http:
+        response = await http.get(f"{api}/capabilities", params={"use_case": use_case})
+    raise_for_status_with_details(response)
+    return ServerCapabilities.model_validate(response.json())
+
+
 async def check_served_model(
-    model: ModelSettings, service: ServiceClient | None = None, *, serverless: bool = False
+    model: ModelSettings,
+    service: ServiceClient | None = None,
+    *,
+    serverless: bool = False,
+    use_case: Literal["rl", "sft"] | None = None,
 ) -> str:
     """Ask Loops whether it serves ``model`` at its ``max_seq_len``, and return the line to report.
 
-    The check is read-only, and it calls ``service.get_server_capabilities_async()``.
-    Without ``service``, it makes a ``ServiceClient``, which opens a Loops session. A
-    session is a record that holds no compute and needs no cleanup.
+    The check is read-only, and it queries ``GET /v1/loops/capabilities`` (optionally
+    filtered by ``use_case``). Without ``service``, it makes a ``ServiceClient``, which
+    opens a Loops session. A session is a record that holds no compute and needs no
+    cleanup.
 
     A model that Loops does not list, has not enabled, or cannot hold at
     ``max_seq_len`` is refused with ``ValueError``. When ``serverless`` is true, the line
@@ -125,7 +160,7 @@ async def check_served_model(
             # capabilities request.
             service = ServiceClient()
         capabilities = await asyncio.wait_for(
-            service.get_server_capabilities_async(), _CAPABILITIES_TIMEOUT
+            _fetch_capabilities(service, use_case), _CAPABILITIES_TIMEOUT
         )
     except httpx.HTTPStatusError as error:
         status, url = error.response.status_code, error.request.url
@@ -341,6 +376,9 @@ class LoopsTrainer:
     weights. It is then checkpointed and finally closed.
     """
 
+    use_case: ClassVar[Literal["rl", "sft"]]
+    """The recipe this trainer serves. Loops lists the models it serves for each one."""
+
     def __init__(
         self,
         *,
@@ -457,7 +495,10 @@ class LoopsTrainer:
         logger.info(
             "%s",
             await check_served_model(
-                self._model, service, serverless=self._compute.scope == "serverless"
+                self._model,
+                service,
+                serverless=self._compute.scope == "serverless",
+                use_case=self.use_case,
             ),
         )
 
@@ -767,8 +808,9 @@ class LoopsTrainer:
         try:
             if service is None or resource_id is None:
                 raise RuntimeError(f"the {what.lower()}'s ID or the run's client is unknown")
-            url = f"{service._base_url}/v1/loops/{kind}/{resource_id}/deactivate"
-            async with httpx.AsyncClient(timeout=60.0, headers=service._headers()) as http:
+            http, api = loops_api(service, 60.0)
+            url = f"{api}/{kind}/{resource_id}/deactivate"
+            async with http:
                 for delay in (*DEACTIVATE_RETRY_DELAYS, None):
                     try:
                         raise_for_status_with_details(await http.post(url))
@@ -829,14 +871,12 @@ class LoopsTrainer:
         return f"Loops reports run {client.run_id}'s trainer deployment {deployment_id} {trainer}"
 
     async def _read_loops(self, path: str, key: str) -> dict[str, Any]:
-        """Read one Loops control-plane record.
-
-        The base URL and headers are the SDK's own private ones.
-        """
+        """Read one Loops control-plane record."""
         service = self._service
         assert service is not None  # It is set before provisioning.
-        async with httpx.AsyncClient(timeout=30.0, headers=service._headers()) as http:
-            response = await http.get(f"{service._base_url}/v1/loops/{path}")
+        http, api = loops_api(service, 30.0)
+        async with http:
+            response = await http.get(f"{api}/{path}")
         raise_for_status_with_details(response)
         return response.json()[key]
 

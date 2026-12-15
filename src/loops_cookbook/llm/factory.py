@@ -11,6 +11,7 @@ import importlib
 import logging
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 import renderers
 from renderers.base import TRUSTED_REVISIONS
@@ -31,6 +32,7 @@ _SUPER = f"{_EXTENSIONS}.nemotron:nano_super"
 _SUPER_VL = f"{_EXTENSIONS}.nemotron:super_vl"
 _MUSE_SPARK = f"{_EXTENSIONS}.muse_spark:renderer"
 _KIMI_K3 = f"{_EXTENSIONS}.kimi_k3:renderer"
+_INKLING2 = f"{_EXTENSIONS}.inkling2:renderer"
 _QWEN36 = f"{_EXTENSIONS}.qwen36:qwen36"
 _QWEN38 = f"{_EXTENSIONS}.qwen36:qwen38"
 _QWEN4 = f"{_EXTENSIONS}.qwen4:qwen4"
@@ -54,6 +56,9 @@ COOKBOOK_RENDERERS: dict[str, str] = {
     "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4": _SUPER_VL,
     "meta-models/Muse-Spark-Open-816B-A42B-NVFP4": _MUSE_SPARK,
     "moonshotai/Kimi-K3.1-Pro": _KIMI_K3,
+    "thinkingmachines/Inkling-2-Mini": _INKLING2,
+    "thinkingmachines/Inkling-2-Small": _INKLING2,
+    "thinkingmachines/Inkling-2-Small-MXFP8": _INKLING2,
     "Qwen/Qwen3.6-27B": _QWEN36,
     "Qwen/Qwen3.6-35B-A3B": _QWEN36,
     "Qwen/Qwen3.8-27B": _QWEN38,
@@ -188,7 +193,7 @@ def create_renderer(
             )
         built = PrimeRenderer(inner)
     else:
-        built = _import_factory(selected)(tokenizer, options)
+        built = import_factory(selected)(tokenizer, options)
         for required in ("render", "parse", "stop_sequences"):
             if not hasattr(built, required):
                 raise RenderingError(f"{selected} returned an object without {required!r}")
@@ -209,7 +214,7 @@ def describe(renderer: object) -> str:
     return type(inner).__name__ if inner is not None else type(renderer).__name__
 
 
-def _import_factory(path: str) -> Callable[[object, Mapping[str, JsonValue]], Renderer]:
+def import_factory(path: str) -> Callable[[Any, Mapping[str, JsonValue]], Any]:
     """Import the ``module:callable`` named by ``[model] renderer``."""
     module_name, _, attribute = path.partition(":")
     if not module_name or not attribute:

@@ -34,7 +34,7 @@ from loops_cookbook.llm.rendering import (
     RenderingError,
     Tool,
 )
-from loops_cookbook.sft.data import Row, TokenExample
+from loops_cookbook.sft.data import ChatExample, Row, TokenExample
 
 IGNORE_INDEX = -100
 
@@ -204,6 +204,8 @@ def supervise(row: Row, renderer: TrainingRenderer | None, *, max_seq_len: int) 
         if sequence.length > max_seq_len:
             raise Refused(f"{sequence.length} tokens, over max_seq_len {max_seq_len}")
         return Supervised((sequence,), per_turn=False)
+    if not isinstance(example, ChatExample):
+        raise TypeError(f"supervise handles chat and tokens rows, not {type(example).__name__}")
     if renderer is None:
         raise ValueError("a chat row needs the model's renderer")
     messages = example.chat_messages()

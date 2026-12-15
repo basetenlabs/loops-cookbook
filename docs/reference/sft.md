@@ -15,12 +15,12 @@ Every setting is listed in the [knob glossary](KNOB_GLOSSARY.md#sft-settings), a
 `loops run --help` lists them with their defaults. You can set any of them on the
 command line by its dotted path, such as `--training.learning_rate 2e-4`.
 
-## The two data contracts
+## The three data contracts
 
-A dataset is a JSONL file in one of two formats, `chat` or `tokens`. You name the format
-once, in `[data] format`, and every row of the training and validation files must meet
-it. When a row doesn't, the run reports it by file and line before it does anything
-else.
+A dataset is a JSONL file in one of three formats: `chat`, `tokens` or `decision`. You
+name the format once, in `[data] format`, and every row of the training and validation
+files must meet it. When a row doesn't, the run reports it by file and line before it
+does anything else.
 
 ### `chat` (the default)
 
@@ -118,6 +118,58 @@ rendered, nothing checks that the targets are the model's own tokens, or that ea
 learns to end. Use it for data that a chat template can't express, or for targets finer
 than a whole turn, such as a turn's answer without its reasoning. In the `chat` format,
 `weight` always trains a whole turn.
+
+### `decision`
+
+Each line is one decision row. A row holds a `state`, a typed `question` and a
+`target`. The `state` is text, structured JSON or `null`. The `question` is a `choice`,
+`noul` or `score` question. The `target` is a probability distribution over the
+question's options. It may be a hard one-hot target or a soft, calibrated one, and the
+cookbook normalizes its weights to sum to 1. Here is a row:
+
+```json
+{"state": "have a good day, bye",
+ "question": {"type": "choice",
+              "instructions": "Which intent best describes this request?",
+              "criteria": {"goodbye": "farewell statements", "greeting": "opening phrases"}},
+ "target": {"goodbye": 0.99, "greeting": 0.01},
+ "metadata": {"source": "clinc_oos"}}
+```
+
+There are three question types:
+
+- A `choice` question's `criteria` maps 1 to 255 option labels to optional
+  descriptions. Its `target` uses the same labels as keys.
+- A `noul` question asks for true or false. Its optional `criteria` holds `"true"` and
+  `"false"` descriptions, and its `target` uses `"yes"` and `"no"` as keys.
+- A `score` question asks for an ordinal rating. Its `criteria` lists 1 to 10 level
+  descriptions, and its `target` uses `"0"`, `"1"` and so on as keys.
+
+A `decision` dataset trains with `[training] loss = "slot_readout"` and
+`loss_aggregation = "row_mean"`. It also needs a `brier_weight` of 0 or more. Set
+`1.0` to train on cross-entropy plus the Brier calibration penalty, or `0.0` to train
+on cross-entropy alone. At each update, the model reads the prompt and predicts one
+distribution over the option tokens at the last prompt position. It generates no
+completion.
+
+A decision renderer turns each row into a prompt and its option tokens. Base Labs'
+decision models select `QevDecisionRenderer` automatically. These models are
+`baselabs/groundhog-1`, `baselabs/bison-1`, `baselabs/mammoth-1`,
+`baselabs/elephant-1` and `baselabs/joey-1`. `QevDecisionRenderer` renders the
+`qev-labels-v2` prompt format. It also computes `decision_prefix_len`, the boundary
+between the `<state>` prefix and the question block, which the model attends to as two
+blocks.
+
+During training, `QevDecisionRenderer` varies each row from epoch to epoch. It shuffles
+the options of `choice` and `noul` questions, and it writes structured JSON states
+compactly half of the time. A `score` question keeps its level order. A row with
+`metadata.fixed_order = true` keeps both its option order and its state formatting.
+Use it for rows whose layout must not change, such as rows with an abstention option.
+
+To train another model family or use another prompt format, set
+`[model] renderer = "module:callable"` to a factory that returns a
+`DecisionRenderer`. Its prompts must set `prefix_len`. See
+[examples/sft_decision](../../examples/sft_decision/) for a full runnable setup.
 
 ## Which tokens train (`chat`)
 
@@ -225,12 +277,14 @@ they are rendered.
 ## The training step
 
 - One update trains on `batch_size` sequences. The last update of an epoch takes the
-  sequences that remain. Each update is one `forward_backward` call with the
-  `cross_entropy` loss, followed by one `optim_step`.
-- `loss_aggregation` decides how the gradient is reduced. With `"sum"`, which is the
-  default and Loops' own default, the gradient is summed over the update's trained
-  positions. With `"token_mean"`, Loops divides that sum by the number of trained
-  positions. Both stay correct however the SDK splits the request.
+  sequences that remain. Each update is one `forward_backward` call with the loss named
+  by `[training] loss` (`cross_entropy` by default, or `slot_readout` for `decision`
+  datasets), followed by one `optim_step`.
+- `loss_aggregation` decides how the gradient is reduced. For `cross_entropy`, `"sum"`
+  is the default and Loops' own default, summing over the update's trained positions,
+  and `"token_mean"` asks Loops to divide by the number of trained positions. For
+  `slot_readout`, set `"row_mean"`, because Loops averages the loss over the rows in
+  the batch. Both stay correct however the SDK splits the request.
 - Epoch `e` visits every training sequence once, in an order shuffled with the seed
   `shuffle_seed + e`. A nonzero `max_steps` stops the run early, in the middle of an
   epoch if necessary.
@@ -249,7 +303,11 @@ they are rendered.
 Every update reports these metrics to W&B, on the `train/update` axis, and to
 `steps.jsonl`:
 
-- `train/nll` is the mean NLL per trained token in the update.
+- `train/nll` is the mean NLL per trained token in the update. For `slot_readout`, it
+  is the mean NLL per row.
+- A `slot_readout` run also reports `train/loss`, `train/brier` and `train/accuracy`.
+  On validation updates, it reports `val/loss`, `val/brier`, `val/accuracy` and
+  `val/ece`, the expected calibration error (ECE).
 - `train/trained_tokens`, `train/tokens` and `train/sequences` count what the update
   trained on.
 - `train/learning_rate` and `train/epoch` show where the schedule is.
@@ -295,7 +353,7 @@ and learning rates that the run had. It refuses any change that would change wha
 update means. It refuses a change to the data, including a data file's name, to the
 renderer settings or to `max_seq_len`, because the digest in the manifest no longer
 matches. It also refuses a change to `batch_size`, `shuffle_seed`, `learning_rate`,
-`lr_schedule` or `warmup_steps`. With a `linear` or `cosine` schedule, it refuses a
+`lr_schedule`, `warmup_steps`, `loss` or `brier_weight`. With a `linear` or `cosine` schedule, it refuses a
 change to the total number of updates too, because the learning rate decays towards
 the last one.
 

@@ -150,9 +150,13 @@ class Trainer(FakeTrainer):
         await super().close()
         (directory / "trainer-closed").touch()
 
+async def _served_model(*args, **kwargs):
+    return "Loops model: m not checked"
+
 if __name__ == "__main__":
     run.build_renderer = renderer_for
     recipe._tokenizer_decode = lambda *_: (renderer_for(None).detokenize, ())
+    recipe.check_served_model = _served_model
     recipe.Trainer = lambda *args, **kwargs: Trainer()
     run.SERIAL_SECONDS = -1
     code = command.main([{command!r}, {str(config)!r}])

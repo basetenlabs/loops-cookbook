@@ -272,6 +272,17 @@ async def test_weights_made_servable_for_an_eval_come_from_a_run_on_the_configur
     assert call["scope"] == scope
 
 
+async def test_weights_made_servable_for_an_eval_check_the_model_against_the_rl_list(
+    loops_service, loops_capabilities
+):
+    """`loops eval` starts a trainer with no sampler, but the model is still an RL one."""
+    loops_capabilities.models = [{"model_name": "m", "max_enabled_seq_len": 4096}]
+    trainer = rl.Trainer(make_config(base_model="m"), None)
+    await trainer.servable_weights("bt://loops:r/weights/step-3", "eval-step-3")
+    [request] = loops_capabilities.requests
+    assert request.url.params["use_case"] == "rl"
+
+
 @pytest.mark.parametrize("fails", [False, True])
 async def test_cancelled_provisioning_settles_before_cleanup(loops_service, fails, caplog):
     entered, release = threading.Event(), threading.Event()
@@ -325,6 +336,17 @@ async def test_start_refuses_a_model_loops_does_not_serve_before_provisioning(
 
     # The check asks the client that provisions, so the client exists; nothing is provisioned.
     assert not loops_service.provisioned
+
+
+async def test_start_checks_capabilities_for_its_recipe_use_case(
+    recipe, loops_capabilities, loops_service
+):
+    """SFT-only models such as decision models are only returned for ``use_case=sft``."""
+    loops_capabilities.models = [{"model_name": "m", "max_enabled_seq_len": 4096}]
+    await recipe.trainer().start()
+
+    [request] = loops_capabilities.requests
+    assert request.url.params["use_case"] == recipe.name
 
 
 # --- what a start loads -----------------------------------------------------------

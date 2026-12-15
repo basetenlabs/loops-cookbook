@@ -1,0 +1,45 @@
+# Decision model SFT on calibrated typed decisions (choice + noul with soft targets)
+# using Base Labs' Groundhog-1 and the Loops slot_readout loss.
+#
+# make_data.py downloads and writes data/train.jsonl and data/validation.jsonl.
+# `loops check` validates every row, renders the canonical prompts, and prints the
+# readout preview before launching anything.
+
+recipe = "sft"
+
+[model]
+base_model = "baselabs/groundhog-1"
+lora_rank = 32
+max_seq_len = 2048
+
+[data]
+format = "decision"
+train = "data/train.jsonl"
+validation = "data/validation.jsonl"
+shuffle_seed = 0
+
+[training]
+max_steps = 0
+loss = "slot_readout"
+brier_weight = 1.0
+loss_aggregation = "row_mean"
+learning_rate = 1e-4
+adam_epsilon = 1e-8
+grad_clip_norm = 1.0
+lr_schedule = "cosine"
+warmup_steps = 8
+batch_size = 64
+epochs = 1
+
+[eval]
+every_steps = 25
+
+[compute]
+scope = "dedicated"
+keep_run = false
+
+[output]
+run_name = "sft-decision"
+trainer_checkpoint_every = 50
+sampler_checkpoint_every = 0
+checkpoint_ttl_seconds = 0

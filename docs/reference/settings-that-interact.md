@@ -154,6 +154,11 @@ long busy spell can stop the run.
 *What it looks like:* `agent_timeout/rollout_clock` and `unversioned` climb on a spot run,
 while the same config on standard capacity runs clean.
 
+A training call on a spot run can also wait behind standard work. Each call waits up to
+the SDK's `ready_timeout`. The default is 3600 seconds in `baseten-loops` 0.38. A call
+that waits longer fails with `TimeoutError`. To give a spot run longer, pass a larger
+`ready_timeout` to `create_lora_training_client` in `src/loops_cookbook/trainer.py`.
+
 ## Tracing
 
 The run always writes its run record. The record is `config.json`,

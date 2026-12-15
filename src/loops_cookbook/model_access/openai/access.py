@@ -312,15 +312,21 @@ class HttpModelAccess:
             return pending.failed
 
         # A reply that raises after sampling is recorded as a direct turn records it.
-        reply = await slot.conversation._generate(  # pyright: ignore[reportPrivateUsage]
-            _sampling_params(request, self._lease.sampling_policy),
-            messages=messages,
-            tools=tools,
-            # None means the run's trajectory budget. A request cannot name another.
-            max_trajectory_tokens=None,
-            reasoning_effort=request.reasoning_effort,
-            begin_turn=begin_turn if recorder is not None else None,
-        )
+        try:
+            reply = await slot.conversation._generate(  # pyright: ignore[reportPrivateUsage]
+                _sampling_params(request, self._lease.sampling_policy),
+                messages=messages,
+                tools=tools,
+                # None means the run's trajectory budget. A request cannot name another.
+                max_trajectory_tokens=None,
+                reasoning_effort=request.reasoning_effort,
+                begin_turn=begin_turn if recorder is not None else None,
+            )
+        except UnsupportedParameterError as error:
+            # A request asks for structured outputs with its response_format.
+            if error.param != "structured_outputs":
+                raise
+            raise UnsupportedParameterError("response_format", str(error)) from None
         done = completion(
             reply,
             model=self._gateway.model,

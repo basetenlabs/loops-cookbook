@@ -12,6 +12,7 @@ for directory in (
     "examples/counting",
     "examples/litellm_streaming",
     "examples/llm_judge",
+    "examples/renderer_check",
     "examples/tool_agent",
 ):
     if str(ROOT / directory) not in sys.path:

@@ -37,7 +37,9 @@ class DataSettings(Section):
         description="The contract that every row meets. chat rows are OpenAI chat "
         "fine-tuning JSONL. The cookbook renders them with the model's template, which "
         "decides the targets. tokens rows give input_ids and 0/1 weights, and they train "
-        "as given. Nothing checks that their targets are the model's own tokens.",
+        "as given. Nothing checks that their targets are the model's own tokens. "
+        "decision rows give a state, a typed question (choice, noul or score) and a "
+        "target distribution over its options, and train with the slot_readout loss.",
     )
     train: str = Field(
         description="The training rows, as JSONL with one row per line in the format "
@@ -99,12 +101,49 @@ class TrainingSettings(_TrainingSettings):
         "generated.",
     )
     epochs: int = Field(ge=1, description="The number of passes over the training sequences.")
-    loss_aggregation: Literal["sum", "token_mean"] = Field(
-        default="sum",
-        description="How the loss combines each update's trained tokens. sum is Loops' "
-        "default, and it does not divide. token_mean divides by the number of trained "
-        "tokens in the update.",
+    loss: Literal["cross_entropy", "slot_readout"] = Field(
+        default="cross_entropy",
+        description="The Loops loss function. cross_entropy is standard next-token "
+        "cross-entropy for chat and tokens datasets. slot_readout reads a single "
+        "categorical distribution over up to 256 option tokens at the final prompt "
+        "position, for decision datasets.",
     )
+    brier_weight: float | None = Field(
+        default=None,
+        ge=0,
+        description="The weight on the Brier calibration penalty for slot_readout. Each "
+        "row's loss is cross_entropy + brier_weight * brier. slot_readout requires it. "
+        "1.0 matches the Base Labs recipe, and 0.0 turns the Brier term off. "
+        "cross_entropy requires it unset.",
+    )
+    loss_aggregation: Literal["sum", "token_mean", "row_mean"] = Field(
+        default="sum",
+        description="How the loss combines each update's targets. For cross_entropy, "
+        "sum is Loops' default and does not divide, while token_mean divides by the "
+        "number of trained tokens in the update. For slot_readout, set row_mean, "
+        "because Loops averages the loss over the rows in the batch.",
+    )
+
+    @model_validator(mode="after")
+    def _loss_settings_agree(self) -> Self:
+        if self.loss == "slot_readout":
+            if self.brier_weight is None:
+                raise ValueError(
+                    'loss = "slot_readout" requires brier_weight (for example, brier_weight = 1.0)'
+                )
+            if self.loss_aggregation != "row_mean":
+                raise ValueError(
+                    'loss = "slot_readout" averages over rows, so set loss_aggregation = "row_mean"'
+                )
+        else:
+            if self.brier_weight is not None:
+                raise ValueError('brier_weight applies only to loss = "slot_readout"')
+            if self.loss_aggregation == "row_mean":
+                raise ValueError(
+                    'loss_aggregation = "row_mean" applies only to loss = "slot_readout"; '
+                    'use "sum" or "token_mean" for cross_entropy'
+                )
+        return self
 
 
 class EvalSettings(Section):
@@ -138,4 +177,12 @@ class Config(Section):
     @model_validator(mode="after")
     def _base_checkpoint_needs_dedicated_capacity(self) -> Self:
         refuse_base_checkpoint_conflicts(self.model, self.compute)
+        return self
+
+    @model_validator(mode="after")
+    def _format_and_loss_agree(self) -> Self:
+        if self.data.format == "decision" and self.training.loss != "slot_readout":
+            raise ValueError('format = "decision" requires [training] loss = "slot_readout"')
+        if self.data.format != "decision" and self.training.loss == "slot_readout":
+            raise ValueError('loss = "slot_readout" requires [data] format = "decision"')
         return self

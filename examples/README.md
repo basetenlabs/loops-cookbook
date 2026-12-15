@@ -36,3 +36,5 @@ These examples use the supervised fine-tuning (SFT) recipe.
 | --- | --- | --- |
 | [sft_tool_use](sft_tool_use/) | The model learns from tool-use conversations that have a tool call and a follow-up. | Qwen3.6-35B-A3B (serverless) |
 | [sft_toucan](sft_toucan/) | The model learns from real tool-agent trajectories from Hugging Face, and an evaluation compares it before and after. | Qwen3.6-35B-A3B (serverless) |
+| [sft_decision](sft_decision/) | A decision model learns calibrated soft probability distributions over `choice` and `noul` options with the `slot_readout` loss. | Groundhog-1 |
+| [sft_decision_judge](sft_decision_judge/) | A multi-type decision judge trains on HelpSteer2 `score` (ordinal 0–4), `fixed_order` pairwise `choice` soft labels and `noul` ship-gates with structured JSON states. | Groundhog-1 |

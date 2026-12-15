@@ -17,7 +17,10 @@ from loops_cookbook.llm.factory import load_tokenizer
 from loops_cookbook.run_record import finished, finished_message
 from loops_cookbook.settings import recorded_base_checkpoint
 from loops_cookbook.sft.config import Config
+from loops_cookbook.sft.decision import DecisionSequence
 from loops_cookbook.sft.run import (
+    AnyRenderer,
+    AnySequence,
     Manifest,
     Outcome,
     Plan,
@@ -26,10 +29,10 @@ from loops_cookbook.sft.run import (
     prepare,
     renderer_for,
 )
-from loops_cookbook.sft.sequences import SupervisedSequence, TrainingRenderer
 from loops_cookbook.sft.trainer import Trainer, TrainerPort
 from loops_cookbook.telemetry import telemetry
 from loops_cookbook.threads import in_thread
+from loops_cookbook.trainer import check_served_model
 
 
 @dataclass(frozen=True)
@@ -40,11 +43,14 @@ class CheckReport:
     preview: tuple[str, ...]
     resume: Manifest | None = None
     """The manifest a resume continues from, checked against the plan."""
+    model_check: str | None = None
+    """Whether Loops serves the configured base model at ``max_seq_len``."""
 
     def describe(self) -> list[str]:
         """Return the human-readable report that `loops check` prints."""
         resume, schedule = self.resume, self.plan.schedule
         return [
+            *([self.model_check] if self.model_check else []),
             *self.plan.describe(),
             *(
                 [f"Resume: {resume.run_directory} at step {resume.next_step}; checked"]
@@ -75,20 +81,32 @@ async def check(config: Config, *, load: Callable[[str], Any] = load_tokenizer) 
     held to what its run trained, as ``loops run`` holds it. A cancellation stops
     between preparation stages and rows, then waits for active workers.
     """
-    resume = Manifest.resume_from(config.training.resume_from)
-    if resume is not None:
-        recorded_base_checkpoint(config.model.base_checkpoint, resume.base_checkpoint)
-    planned = await prepare(config)
-    if resume is not None:
-        check_resume(resume, planned.digest, planned.schedule)
-    if planned.renderer is not None:
-        decode, note = planned.renderer.detokenize, ()
-    else:
-        # Loading a tokenizer may download it, so the load also stays off the event loop.
-        decode, note = await see_through(
-            in_thread(_tokenizer_decode, config.model.tokenizer_source, load)
+    model_check = await check_served_model(
+        config.model, serverless=config.compute.scope == "serverless", use_case="sft"
+    )
+    try:
+        resume = Manifest.resume_from(config.training.resume_from)
+        if resume is not None:
+            recorded_base_checkpoint(config.model.base_checkpoint, resume.base_checkpoint)
+        planned = await prepare(config)
+        if resume is not None:
+            check_resume(resume, planned.digest, planned.schedule)
+        if planned.renderer is not None:
+            decode, note = planned.renderer.detokenize, ()
+        else:
+            # Loading a tokenizer may download it, so the load also stays off the event loop.
+            decode, note = await see_through(
+                in_thread(_tokenizer_decode, config.model.tokenizer_source, load)
+            )
+        return CheckReport(
+            planned,
+            (*note, *_preview(planned.train.sequences[0], decode)),
+            resume,
+            model_check=model_check,
         )
-    return CheckReport(planned, (*note, *_preview(planned.train.sequences[0], decode)), resume)
+    except Exception as error:
+        error.add_note(model_check)
+        raise
 
 
 def _tokenizer_decode(
@@ -109,8 +127,10 @@ def _tokenizer_decode(
         )
 
 
-def _preview(sequence: SupervisedSequence, decode: Callable[[list[int]], str]) -> list[str]:
-    """Decode the first sequence's trained text, so the targets can be read."""
+def _preview(sequence: AnySequence, decode: Callable[[list[int]], str]) -> list[str]:
+    """Decode the first sequence's targets so they can be verified before training."""
+    if isinstance(sequence, DecisionSequence):
+        return _decision_preview(sequence, decode)
     spans: list[list[int]] = []
     previous = False
     for token, trained in zip(sequence.ids, sequence.trained, strict=True):
@@ -124,11 +144,37 @@ def _preview(sequence: SupervisedSequence, decode: Callable[[list[int]], str]) -
     ]
 
 
+def _decision_preview(sequence: DecisionSequence, decode: Callable[[list[int]], str]) -> list[str]:
+    """Show the first decision row's attention boundary, option slots and target weights."""
+    ranked = sorted(
+        zip(sequence.slot_ids, sequence.labels, sequence.target, strict=True),
+        key=lambda item: item[2],
+        reverse=True,
+    )
+    shown = [
+        f"{decode([token])!r} ({label})={weight:.3g}"
+        for token, label, weight in ranked
+        if weight > 0
+    ]
+    lines = [
+        (
+            f"Decision readout of {sequence.row}: {len(sequence.slot_ids)} option(s), "
+            f"{sequence.length} tokens, decision_prefix_len {sequence.prefix_len}"
+        ),
+        f"  target: {', '.join(shown)}",
+    ]
+    tail = decode(list(sequence.ids[sequence.prefix_len :]))
+    if len(tail) > 400:
+        tail = tail[:400] + "..."
+    lines.append(f"  readout block: {tail!r}")
+    return lines
+
+
 def assemble(
     config: Config,
     *,
     trainer: TrainerPort | None = None,
-    renderer: TrainingRenderer | None = None,
+    renderer: AnyRenderer | None = None,
 ) -> Run:
     """Build a ``Run`` and everything it uses, from ``config`` and the resume manifest it names.
 

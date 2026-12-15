@@ -1,15 +1,18 @@
-"""The SFT data contracts, which are two JSONL formats validated row by row.
+"""The SFT data contracts, which are three JSONL formats validated row by row.
 
 ``[data] format`` names the one format a dataset uses. A **chat** row is a
 conversation in OpenAI's chat format with a ``weight`` on each turn, which the cookbook
 renders again with the trained model's template. A **tokens** row is ``input_ids`` and
-0/1 ``weights``, which train as given. docs/reference/sft.md says what each format
-accepts and why, and the models here are the contract that page describes.
+0/1 ``weights``, which train as given. A **decision** row is a ``state``, a typed
+``question`` (``choice``, ``noul`` or ``score``) and a target probability distribution
+over its options. docs/reference/sft.md says what each format accepts and why, and the
+models here are the contract that page describes.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import random
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,6 +24,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StrictFloat,
     StrictInt,
     TypeAdapter,
     ValidationError,
@@ -337,11 +341,115 @@ class TokenExample(Record):
         return self
 
 
-Format = Literal["chat", "tokens"]
+MAX_CHOICE_OPTIONS = 255
+MAX_SCORE_LEVELS = 10
 
-CONTRACTS: dict[str, TypeAdapter[ChatExample] | TypeAdapter[TokenExample]] = {
+Entry = str | dict[str, JsonValue] | list[JsonValue] | None
+"""An instructions or criteria value in a decision question, which may be text, JSON or null."""
+
+
+class NoulCriteria(Record):
+    """Optional descriptions for the ``yes`` (``true``) and ``no`` (``false``) outcomes."""
+
+    true: Entry = None
+    false: Entry = None
+
+
+class ChoiceQuestion(Record):
+    """A multiple-choice decision question over named options."""
+
+    type: Literal["choice"]
+    instructions: Entry = None
+    criteria: dict[str, Entry] = Field(min_length=1, max_length=MAX_CHOICE_OPTIONS)
+
+    @field_validator("criteria")
+    @classmethod
+    def _non_empty_labels(cls, criteria: dict[str, Entry]) -> dict[str, Entry]:
+        for label in criteria:
+            if not label.strip():
+                raise ValueError("option labels in criteria must be non-empty")
+        return criteria
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        return tuple(self.criteria)
+
+
+class NoulQuestion(Record):
+    """A binary yes/no decision question."""
+
+    type: Literal["noul"]
+    instructions: Entry = None
+    criteria: NoulCriteria | None = None
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        return ("yes", "no")
+
+
+class ScoreQuestion(Record):
+    """An ordinal rating question with 1 to 10 level descriptions, labeled ``"0"``..``"N-1"``."""
+
+    type: Literal["score"]
+    instructions: Entry = None
+    criteria: list[Entry] = Field(min_length=1, max_length=MAX_SCORE_LEVELS)
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        return tuple(str(level) for level in range(len(self.criteria)))
+
+
+DecisionQuestion = Annotated[
+    ChoiceQuestion | NoulQuestion | ScoreQuestion, Field(discriminator="type")
+]
+_QUESTION_TYPES = frozenset(
+    get_args(model.model_fields["type"].annotation)[0]
+    for model in (ChoiceQuestion, NoulQuestion, ScoreQuestion)
+)
+
+
+class DecisionExample(Record):
+    """One decision row: a state, a typed question, and a target distribution over its options."""
+
+    state: JsonValue
+    question: DecisionQuestion
+    target: dict[str, StrictInt | StrictFloat] = Field(min_length=1)
+    metadata: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> Self:
+        valid = set(self.question.labels)
+        total = 0.0
+        for label, weight in self.target.items():
+            if label not in valid:
+                raise ValueError(
+                    f"target key {label!r} is not one of the question options {list(self.question.labels)}"
+                )
+            value = float(weight)
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(
+                    f"target[{label!r}] must be a finite non-negative number, got {weight!r}"
+                )
+            total += value
+        if not math.isfinite(total) or total <= 0.0:
+            raise ValueError("target must have a finite, positive sum")
+        return self
+
+    def target_distribution(self) -> tuple[float, ...]:
+        """Normalized target probabilities aligned with ``question.labels``."""
+        raw = [float(self.target.get(label, 0.0)) for label in self.question.labels]
+        total = sum(raw)
+        return tuple(value / total for value in raw)
+
+
+Format = Literal["chat", "tokens", "decision"]
+
+CONTRACTS: dict[
+    str, TypeAdapter[ChatExample] | TypeAdapter[TokenExample] | TypeAdapter[DecisionExample]
+] = {
     "chat": TypeAdapter(ChatExample),
     "tokens": TypeAdapter(TokenExample),
+    "decision": TypeAdapter(DecisionExample),
 }
 
 
@@ -355,7 +463,7 @@ class Row:
 
     source: str
     line: int
-    example: ChatExample | TokenExample
+    example: ChatExample | TokenExample | DecisionExample
 
     @property
     def name(self) -> str:
@@ -397,9 +505,12 @@ def load_rows(path: str, format: Format) -> list[Row]:
     return rows
 
 
+_DISCRIMINATORS = _ROLES | _QUESTION_TYPES
+
+
 def _location(loc: tuple[int | str, ...]) -> str:
-    # The discriminated union adds the role as a path segment, which names no field.
-    parts = [str(part) for part in loc if part not in _ROLES]
+    # Discriminated unions add their tag as a path segment, which names no field.
+    parts = [str(part) for part in loc if part not in _DISCRIMINATORS]
     return f"{'.'.join(parts)}: " if parts else ""
 
 

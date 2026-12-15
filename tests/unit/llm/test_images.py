@@ -266,6 +266,18 @@ def test_images_nested_in_tool_output_are_rejected_not_dropped():
         )
 
 
+@pytest.mark.parametrize("method", ["render", "render_conversation"])
+def test_an_image_in_an_assistant_message_is_refused_not_trained_on(method):
+    from loops_cookbook.llm.rendering import UnsupportedContextError
+
+    messages = [
+        {"role": "user", "content": "Draw a letter."},
+        {"role": "assistant", "content": [{"type": "image", "image": PNG}]},
+    ]
+    with pytest.raises(UnsupportedContextError, match="assistant"):
+        getattr(PrimeRenderer(FakePrime()), method)(messages)
+
+
 def test_prime_failures_surface_as_rendering_errors_without_dumping_payloads():
     class Exploding:
         is_multimodal = True

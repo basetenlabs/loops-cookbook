@@ -8,6 +8,8 @@ from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
+from renderers.inkling import InklingRenderer
+from renderers.inkling2 import Inkling2Renderer
 from renderers.qwen3_vl import Qwen3VLRenderer
 from support.fakes import ScriptedSampler
 from support.leases import lease
@@ -147,6 +149,19 @@ async def test_an_unchecked_multimodal_renderer_stays_on_the_loop_without_images
     assert renderer.thread_safe is False
     assert renderer.thread_safe_without_images is False
     thread = await pool.run(renderer, lambda: threading.current_thread(), images=False)
+    assert thread is threading.current_thread()
+
+
+@pytest.mark.parametrize("renderer_class", [InklingRenderer, Inkling2Renderer])
+@pytest.mark.parametrize("images", [False, True])
+async def test_a_renderer_that_switches_special_token_splitting_stays_on_the_loop(
+    pool, renderer_class, images
+):
+    """Its encodes switch a setting on the shared tokenizer, which another thread would read."""
+    renderer = PrimeRenderer(object.__new__(renderer_class))
+    assert renderer.thread_safe is False
+    assert renderer.thread_safe_without_images is False
+    thread = await pool.run(renderer, lambda: threading.current_thread(), images=images)
     assert thread is threading.current_thread()
 
 

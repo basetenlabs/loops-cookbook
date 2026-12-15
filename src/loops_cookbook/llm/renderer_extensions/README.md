@@ -90,9 +90,14 @@ each option.
 
 ## Muse Spark Open (`muse_spark.py`)
 
-Prime has no renderer for Muse Spark Open's format. The extension subclasses Prime's
-`DefaultRenderer`, so it renders prompts with the model's own chat template. It adds
-the two things a template can't do, a parser and a bridge.
+Prime has no renderer for Muse Spark Open's format. The extension is the cookbook's own
+renderer, written from the model's chat template at the pinned revision. It writes the
+template's text in Python and tokenizes it in one pass, as the template's text is
+tokenized. The template escapes every piece of caller text, so each control token in
+that text is one the template wrote. Each token belongs to the message that wrote it,
+and the tokens inside the template's generation tags are marked as sampled. Supervised
+training reads that mask. A render is one tokenizer call and keeps no state, so the
+renderer runs on a `RenderPool`'s threads and pickles for SFT's rendering workers.
 
 An assistant turn is a run of messages, each written as
 `<|start|>assistant to=<recipient><|message|>...`. The parser reads each message by its
@@ -100,6 +105,17 @@ recipient. A message to `self` is reasoning. A message to `commentary` or `user`
 text. A message to any other recipient is one tool call, written as
 `<atem:function_calls>`. The template's examples name calls `tool.function`, so for a
 tool without a namespace the parser reads a doubled name such as `bash.bash` as `bash`.
+
+The template also takes tool namespaces, such as
+`{"type": "namespace", "name": "shell", "tools": [<function tools>]}`. It declares the
+namespace's function `run` as `shell.run`, and the model calls it by that name. The
+parser keeps the name `shell.run`, as vLLM's Muse tool parser does, and types the
+arguments by `run`'s parameters. A call to a function outside its namespace, such as
+`run` alone, is an unknown tool. Each name the model calls must be declared once, so
+the renderer refuses two declarations that the model would call by the same name.
+
+Namespaces reach the renderer through direct model access and SFT. The OpenAI HTTP
+gateway takes function tools only, and refuses a namespace with a 400.
 
 The parser reads arguments as the template wrote them, using `arguments.py`. The
 template writes a string or a number as it is, and a boolean, null, list or object as
@@ -114,17 +130,30 @@ a user, system or developer message. When it declines, the whole conversation is
 rendered again.
 
 The template writes each tool result under its tool's name, which it finds through the
-result's `tool_call_id`. Before the bridge runs, `prepare_extension` gives each result
-the name of the previous assistant turn's call with that ID. If that turn's calls
-didn't parse, they have no IDs. The bridge then names the result after the sampled
-call in the same position.
+result's `tool_call_id`, taking the last call with that ID in the conversation. Before
+the bridge runs, `prepare_extension` names each result the same way. A result whose
+ID matches no call is written under its ID, as the template writes it, and one with
+neither a name nor an ID declines the bridge.
+
+Text the model writes without a recipient is no message the template writes, so the
+parser reports it as a `malformed_structure` call. The reply then has no message, and
+the next turn extends its sampled tokens.
 
 The cookbook selects this renderer for Muse Spark Open NVFP4 by the tokenizer's name.
-The template sets `current_date` to today by default, so set it in
-`renderer_chat_template_kwargs`. Otherwise the system prompt changes during a run.
+`renderer_chat_template_kwargs` takes the template's options: `reasoning_effort`,
+`cutoff_date`, `current_date` and `deferred_render_mode`. Any other key is refused. The
+template sets `current_date` to today by default. The renderer fixes that date when it
+is built, so set it to keep the prompt the same across restarts.
 
-`tests/contracts/test_muse_spark_extension.py` pins the template. It compares prompts
-and the bridge with the Hugging Face template, and tests parsing. The repo is gated, so
+The renderer sets `supports_structured_outputs = False`, so the client refuses a
+generation with `structured_outputs` or a JSON `response_format`. vLLM's Muse reasoning
+parser never starts a structured output's grammar on an answer to the user, so the
+sampler would leave the answer unconstrained.
+
+`tests/contracts/test_muse_spark_rendering.py` renders hundreds of random conversations,
+which reach every branch of the template, and compares the tokens and the sampled mask
+with the template's own. `tests/contracts/test_muse_spark_extension.py` pins the
+template, and compares the bridge with it and tests parsing. The repo is gated, so
 the tests skip unless `LOOPS_MUSE_TOKENIZER_CACHE` points at a hub cache that holds the
 pinned snapshot, or `LOOPS_DOWNLOAD_CONTRACT_MODELS=1` downloads it with an `HF_TOKEN`
 that has access.
@@ -270,6 +299,42 @@ the renderer keeps no state without images, which `POOLED_WITHOUT_IMAGES` relies
 `tests/contracts/test_qwen4_images.py` checks that image bytes stay on their own
 placeholders when tool results arrive out of call order, and that a parsed turn with
 several calls bridges to the same tokens as a full render.
+
+## Inkling 2 (`inkling2.py`)
+
+Prime's Inkling 2 renderer matches the template for Inkling 2 Small, its MXFP8
+checkpoint and Inkling 2 Mini, which share one template and tokenizer. Its prompts come
+from the template itself, and it marks each message's tokens by rendering the message
+alone. Prime builds it on its generic `DefaultRenderer`, which the cookbook refuses from
+auto-detection, so the extension selects it by name.
+
+The template names a tool result without a `name` after every call with its
+`tool_call_id`, anywhere in the conversation. Prime's bridge sees only the new
+messages, so it declines such a result, and that turn renders in full. Give each tool
+result the `name` of its tool, as the cookbook's agents and its Chat Completions
+gateway do.
+
+The template writes message text as it is, so vLLM reads `<|end_message|>` in a message
+as the control token. Prime writes such text as ordinary tokens, so a served Inkling 2
+and training read it differently.
+
+Prime's renderer is text-only, but the model reads images in user and tool messages.
+The template writes an image as `<|content_image|><|unused_200054|><|end_message|>`, and
+the inference engine widens that one pad to one per 40-pixel patch,
+`ceil(width / 40) * ceil(height / 40)` of them, without resizing. So the extension
+subclasses Prime's renderer, lets it render the template's tokens, and widens each
+image's pad to that count, in a full render and in the bridge. An image elsewhere is
+refused, as the template refuses it.
+
+Prime's renderer encodes text that spells a control token with `split_special_tokens`
+on, and the rest with it off. transformers keeps that setting on the tokenizer, so two
+threads encoding at once can split a control token. A `RenderPool` keeps Inkling 2 and
+Inkling on the loop for that reason.
+
+`tests/contracts/test_inkling2_renderer.py` checks prompts at each reasoning effort,
+the training mask, parsed replies, rendering back and the bridge against the template.
+Its image tests compare prompts, training masks and bridges with the template's tokens,
+each pad widened as the engine widens it, and check each image's bytes and token count.
 
 ## Qwen3.5 tool-call parsing (`qwen35.py`)
 

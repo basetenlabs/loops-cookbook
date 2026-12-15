@@ -54,6 +54,17 @@ def _remote_code_tokenizer(repo: str, revision: str, variable: str):
     return tokenizer
 
 
+def _gated(error: BaseException) -> bool:
+    """Whether a download failed only because the repo is gated."""
+    from huggingface_hub.errors import GatedRepoError
+
+    while error is not None:
+        if isinstance(error, GatedRepoError):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
 def pinned_tokenizer(repo: str, revision: str, variable: str):
     """``repo`` at ``revision``: from the hub cache ``variable`` names, or downloaded when
     ``LOOPS_DOWNLOAD_CONTRACT_MODELS`` is set; otherwise the test skips."""
@@ -66,7 +77,12 @@ def pinned_tokenizer(repo: str, revision: str, variable: str):
         snapshot = pinned_snapshot(cache, repo, revision)
         tokenizer = AutoTokenizer.from_pretrained(snapshot, local_files_only=True)
     elif os.environ.get("LOOPS_DOWNLOAD_CONTRACT_MODELS"):
-        tokenizer = AutoTokenizer.from_pretrained(repo, revision=revision)
+        try:
+            tokenizer = AutoTokenizer.from_pretrained(repo, revision=revision)
+        except OSError as error:
+            if not _gated(error):
+                raise
+            pytest.skip(f"{repo} is gated, and this token cannot read it")
     else:
         pytest.skip(f"set {variable} or LOOPS_DOWNLOAD_CONTRACT_MODELS=1")
     tokenizer.name_or_path = repo  # lets an extension find the processor by name
@@ -281,6 +297,11 @@ def deepseek_v41(request):
     return variant, tokenizer, json.loads(path.read_text())
 
 
+INKLING2_MODEL = "thinkingmachines/Inkling-2-Small"
+# Inkling-2-Small-MXFP8 and Inkling-2-Mini ship the same template and tokenizer.
+INKLING2_REVISION = "885d78bfca61a7e9a498e33cfa7ad35850533b8c"
+
+
 # Every multimodal model the cookbook renders: model -> (pinned revision, cache variable).
 # Kimi K2.5 is left out, because its tokenizer is remote code that the other models
 # don't need.
@@ -303,6 +324,7 @@ MULTIMODAL_MODELS = {
         "828496eeae4c243ff1a22f7f28ff83694f2f7bc9",
         "LOOPS_INKLING_TOKENIZER_CACHE",
     ),
+    INKLING2_MODEL: (INKLING2_REVISION, "LOOPS_INKLING_TOKENIZER_CACHE"),
     QWEN4_MODEL: (QWEN4_REVISION, "LOOPS_QWEN_TOKENIZER_CACHE"),
 }
 
@@ -339,3 +361,9 @@ def kimi_tokenizer():
     if os.environ.get("LOOPS_DOWNLOAD_CONTRACT_MODELS"):
         return load_tokenizer(KIMI_MODEL)
     pytest.skip("set LOOPS_KIMI_TOKENIZER_CACHE or LOOPS_DOWNLOAD_CONTRACT_MODELS=1")
+
+
+@pytest.fixture(scope="module")
+def inkling2_tokenizer():
+    """Inkling 2 Small's tokenizer at the cookbook's pin."""
+    return pinned_tokenizer(INKLING2_MODEL, INKLING2_REVISION, "LOOPS_INKLING_TOKENIZER_CACHE")

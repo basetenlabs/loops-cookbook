@@ -11,10 +11,13 @@ the agent received and the call's status. The report counts, per tool and argume
   identical to the raw text between the template's markers, including any leading or
   trailing whitespace, versus stripped or otherwise changed; a pair written in the
   raw text that the renderer did not deliver is reported as dropped;
-- the rewards per task, so a renderer that mangles arguments shows up as failed tasks.
+- the rewards per task, so a renderer that mangles arguments shows up as failed tasks;
+- the images the model was sent, by the role of the message that held them, and how
+  many turns added an image after an earlier turn of the same conversation.
 
-From the samples it checks the bridge: for consecutive turns of one conversation the
-later prompt must start with the earlier prompt followed by the earlier completion.
+From the trained steps it checks the bridge: training chains each rollout's turns by
+exact token prefix, and a rollout with more than one chain did not continue from the
+sampled tokens.
 """
 
 from __future__ import annotations
@@ -24,7 +27,6 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
-from itertools import pairwise
 from pathlib import Path
 
 # Each template's pairs are read from the call's raw text the way its renderer reads
@@ -89,6 +91,14 @@ def written(raw: str) -> dict[str, str]:
             return _json_entries(block[1])
         pairs = _KIMI.findall(raw)
         return {key.replace("&quot;", '"').replace("&amp;", "&"): value for key, value in pairs}
+    # Inkling 2 writes the whole call as one JSON object, {"name": ..., "args": {...}}.
+    if raw.lstrip().startswith("{"):
+        try:
+            call = json.loads(raw)
+        except ValueError:
+            call = None
+        if isinstance(call, dict) and isinstance(call.get("args"), dict):
+            return _json_entries(json.dumps(call["args"]))
     if pairs := _GLM.findall(raw):
         return {key.strip(): value for key, value in pairs}  # the renderer strips a key
     if pairs := _XML.findall(raw):
@@ -138,10 +148,23 @@ def main(run_dir: Path) -> None:
     arrivals: Counter[tuple[str, str, str]] = Counter()
     examples: dict[str, list[str]] = defaultdict(list)
     tool_names: Counter[str] = Counter()
+    images: Counter[str] = Counter()
+    later_image_turns = 0
     turns = calls = 0
     for path in sorted((run_dir / "transcripts").glob("*.json")):
         record = json.loads(path.read_text())
         for turn in record["turns"]:
+            # A turn records the messages beyond the turn it extends, so each image
+            # counts once.
+            added = Counter(
+                message.get("role")
+                for message in turn.get("messages") or []
+                if isinstance(message.get("content"), list)
+                for part in message["content"]
+                if isinstance(part, dict) and part.get("type") == "image"
+            )
+            images.update(added)
+            later_image_turns += bool(added and turn.get("extends"))
             parsed = (turn.get("reply") or {}).get("parsed") or {}
             turn_calls = parsed.get("tool_calls") or []
             if not turn_calls:
@@ -183,50 +206,39 @@ def main(run_dir: Path) -> None:
         for line in lines:
             print("  " + line)
 
+    if images:
+        sent = ", ".join(f"{count} in {role} messages" for role, count in sorted(images.items()))
+        print(f"\nimages: {sent}; {later_image_turns} turns added an image after an earlier turn")
+
     rollouts = run_dir / "rollouts.jsonl"
     if rollouts.exists():
         rewards: dict[str, list[float]] = defaultdict(list)
         for line in rollouts.read_text().splitlines():
             row = json.loads(line)
             rewards[str(row.get("task_id"))].append(float(row.get("reward") or 0.0))
-        print("\nreward per task (mean over rollouts):")
+        print("\nsolved per task (a solved rollout scores above 0):")
         for task, values in sorted(
             rewards.items(), key=lambda item: int(item[0]) if item[0].isdigit() else 0
         ):
-            print(f"  task {task:3s}: {sum(values) / len(values):.2f} over {len(values)}")
+            solved = sum(value > 0 for value in values) / len(values)
+            print(f"  task {task:3s}: {solved:.2f} over {len(values)}")
 
-    by_conversation: dict[str, list[dict]] = defaultdict(list)
-    for path in sorted((run_dir / "samples").glob("*.jsonl")):
-        for line in path.read_text().splitlines():
-            row = json.loads(line)
-            by_conversation[row["conversation_id"]].append(row)
-    pairs = sum(max(len(rows) - 1, 0) for rows in by_conversation.values())
-    with_ids = [rows for rows in by_conversation.values() if rows and "prompt_ids" in rows[0]]
-    if not with_ids:
-        print(
-            f"\nbridge: {pairs} turn pairs continue a conversation; this cookbook version "
-            "records token counts, not ids, so the prefix check needs the Loops sequences"
-        )
+    # Training joins each rollout's generations into chains, where a generation joins
+    # one only if its prompt is the earlier prompt and completion token for token. A
+    # rollout with more than one chain is forked: some turn did not continue from the
+    # sampled tokens. Only trained rollouts are chained.
+    steps = run_dir / "steps.jsonl"
+    rows = [json.loads(line) for line in steps.read_text().splitlines()] if steps.exists() else []
+    if not rows:
+        print("\nbridge: no step trained, so no generation was checked against the sampled tokens")
         return
-    bridged = broken = 0
-    first_break: str | None = None
-    for rows in with_ids:
-        rows.sort(key=lambda row: row["recorded_at"])
-        for earlier, later in pairwise(rows):
-            prefix = earlier["prompt_ids"] + earlier["completion_ids"]
-            if later["prompt_ids"][: len(prefix)] == prefix:
-                bridged += 1
-            else:
-                broken += 1
-                if first_break is None:
-                    position = next(
-                        (i for i, (a, b) in enumerate(zip(prefix, later["prompt_ids"])) if a != b),
-                        min(len(prefix), len(later["prompt_ids"])),
-                    )
-                    first_break = f"conversation {earlier['conversation_id']} at token {position} of {len(prefix)}"
-    print(f"\nbridge: {bridged} turn pairs continue from the sampled tokens; {broken} do not")
-    if first_break:
-        print(f"  first break: {first_break}")
+    generations = sum(int(row.get("trajectory/generations", 0)) for row in rows)
+    forked = sum(int(row.get("trajectory/forked_rollouts", 0)) for row in rows)
+    datums = sum(int(row.get("train/datums", 0)) for row in rows)
+    print(
+        f"\nbridge: {len(rows)} trained steps, {generations} generations in {datums} "
+        f"sequences; {forked} rollouts forked from the sampled tokens"
+    )
 
 
 if __name__ == "__main__":

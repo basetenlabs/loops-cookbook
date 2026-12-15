@@ -22,6 +22,8 @@ from loops_cookbook.llm.factory import create_renderer
 from loops_cookbook.llm.render_pool import RenderPool
 from loops_cookbook.model_access.lease import DirectModelAccess
 
+from .conftest import pinned_tokenizer
+
 TOOLS = [
     {
         "type": "function",
@@ -199,6 +201,11 @@ async def test_a_multimodal_renderer_pools_byte_for_byte_in_a_run_without_images
 
     renderer = create_renderer(name, tokenizer=tokenizer)
     assert renderer.thread_safe is False
+    if name in ("thinkingmachines/Inkling", "thinkingmachines/Inkling-2-Small"):
+        # Their encodes switch split_special_tokens on the shared tokenizer, so they
+        # stay on the loop even without images.
+        assert renderer.thread_safe_without_images is False
+        return
     before = _state(renderer)
     threads, in_flight = [], [0, 0]
     lock = threading.Lock()
@@ -285,6 +292,50 @@ async def test_pooled_kimi_renders_match_the_loop_byte_for_byte(kimi_tokenizer):
     for _, samples in got:
         for (prompt, completion), (following, _) in itertools.pairwise(samples):
             assert following[: len(prompt) + len(completion)] == prompt + completion
+
+
+async def test_pooled_inkling2_renders_match_the_loop_byte_for_byte(inkling2_tokenizer):
+    """Inkling 2 stays on the loop under a pool, because its encodes switch
+    ``split_special_tokens`` on the tokenizer that every thread would share."""
+    renderer = create_renderer(inkling2_tokenizer.name_or_path, tokenizer=inkling2_tokenizer)
+    reply = _call_reply(renderer)
+    assert renderer.thread_safe is False
+    on_loop = Renderers(renderer)
+    expected = [await _conversation(on_loop, reply, seed) for seed in range(CONVERSATIONS)]
+    pool = RenderPool(4)
+    try:
+        pooled = Renderers(renderer, pool=pool)
+        got = await asyncio.gather(
+            *(_conversation(pooled, reply, seed) for seed in range(CONVERSATIONS))
+        )
+    finally:
+        pool.close()
+    assert got == expected
+    # Each turn's prompt extends the last sample's tokens.
+    for _, samples in got:
+        for (prompt, completion), (following, _) in itertools.pairwise(samples):
+            assert following[: len(prompt) + len(completion)] == prompt + completion
+
+
+async def test_pooled_muse_renders_match_the_loop_byte_for_byte():
+    """Muse Spark Open's renderer writes text in Python and tokenizes it in one call."""
+    from .test_muse_spark_extension import MODEL, OPTIONS, REVISION
+
+    tokenizer = pinned_tokenizer(MODEL, REVISION, "LOOPS_MUSE_TOKENIZER_CACHE")
+    renderer = create_renderer(MODEL, tokenizer=tokenizer, chat_template_kwargs=OPTIONS)
+    reply = _call_reply(renderer)
+    assert renderer.thread_safe
+    on_loop = Renderers(renderer)
+    expected = [await _conversation(on_loop, reply, seed) for seed in range(CONVERSATIONS)]
+    pool = RenderPool(4)
+    try:
+        pooled = Renderers(renderer, pool=pool)
+        got = await asyncio.gather(
+            *(_conversation(pooled, reply, seed) for seed in range(CONVERSATIONS))
+        )
+    finally:
+        pool.close()
+    assert got == expected
 
 
 DEEPSEEK_REPLY = (

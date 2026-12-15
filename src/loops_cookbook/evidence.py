@@ -20,6 +20,7 @@ from types import MappingProxyType
 from typing import cast, final, overload
 
 import numpy as np
+import numpy.typing as npt
 from baseten.loops.models import (
     EncodedTextChunk,
     ImageChunk,
@@ -181,7 +182,7 @@ class TokenSpan(Sequence[int]):
         """Return these tokens as a new list, copied in one step from the buffer."""
         return self._buffer[self._start : self._stop].tolist()
 
-    def numpy(self) -> np.ndarray:
+    def numpy(self) -> npt.NDArray[np.uint32]:
         """Return these tokens as a new ``uint32`` array, copied in one step from the buffer.
 
         The copy matters. A view of the buffer would stop it from growing.
@@ -308,7 +309,7 @@ class Logprobs(Sequence[float]):
         """Return these values as a new list, copied in one step."""
         return self._values.tolist()
 
-    def numpy(self) -> np.ndarray:
+    def numpy(self) -> npt.NDArray[np.float64]:
         """Return a read-only ``float64`` view of these values, without a copy.
 
         The buffer never changes size, so the view cannot block it.
@@ -562,7 +563,7 @@ def _exact_ints(values: Sequence[object]) -> bool:
 _UINT32_MAX = np.iinfo(np.uint32).max
 
 
-def token_array(ids: Sequence[int]) -> np.ndarray:
+def token_array(ids: Sequence[int]) -> npt.NDArray[np.uint32]:
     """Return ``ids`` as a new ``uint32`` array, which is how the SDK holds token IDs."""
     if isinstance(ids, TokenSpan):
         return ids.numpy()
@@ -581,7 +582,7 @@ def token_array(ids: Sequence[int]) -> np.ndarray:
     return values.astype(np.uint32)
 
 
-def logprob_array(values: Sequence[float]) -> np.ndarray:
+def logprob_array(values: Sequence[float]) -> npt.NDArray[np.float64]:
     """Return ``values`` as a ``float64`` array, without a copy when they are ``Logprobs``."""
     if isinstance(values, Logprobs):
         return values.numpy()
