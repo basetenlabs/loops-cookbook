@@ -152,6 +152,13 @@ async def check_served_model(
     the config's error, not Loops'.
     """
     name = model.base_model
+    backend_version = (
+        getattr(service, "_internal_backend_version", None) if service is not None else None
+    ) or os.environ.get("INTERNAL_LOOPS_BACKEND_VERSION")
+    if backend_version:
+        # The capabilities endpoint lists only the default backend's models, so it would
+        # reject a model that only the pinned backend serves.
+        return f"Loops model: {name} not checked (INTERNAL_LOOPS_BACKEND_VERSION={backend_version})"
     if service is None and not os.environ.get("BASETEN_API_KEY"):
         return f"Loops model: {name} not checked (BASETEN_API_KEY is not set)"
     try:

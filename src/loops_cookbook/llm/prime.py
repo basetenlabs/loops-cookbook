@@ -40,6 +40,7 @@ POOLED_WITHOUT_IMAGES = frozenset(
         "renderers.qwen35.Qwen35Renderer",
         "renderers.qwen3_vl.Qwen3VLRenderer",
         "loops_cookbook.llm.renderer_extensions.deepseek_v41.DeepSeekV41Renderer",
+        "loops_cookbook.llm.renderer_extensions.deepseek_v41.DeepSeekV41Renderer1214",
         "loops_cookbook.llm.renderer_extensions.glm53.GLM53Renderer",
         "loops_cookbook.llm.renderer_extensions.nemotron.SuperVLRenderer",
         # This one renders and bridges exactly as Prime's Qwen35Renderer does.

@@ -21,8 +21,8 @@ renderer. For any other model, Prime selects a renderer from the tokenizer's nam
 
 Qwen3.5 gets Prime's renderer, which matches its template.
 `tests/contracts/test_qwen_renderer.py` checks its prompts, and the image tests check
-its images. Qwen3.6, Qwen3.8, Qwen4, GLM-5.3, GLM-5.3-Flash, DeepSeek-V4.1-Flash and
-DeepSeek-V4.1-Flash-1017 get the cookbook's renderer.
+its images. Qwen3.6, Qwen3.8, Qwen4, GLM-5.3, GLM-5.3-Flash, DeepSeek-V4.1-Flash,
+DeepSeek-V4.1-Flash-1017 and DeepSeek-V4.1-Flash-1214 get the cookbook's renderer.
 
 The cookbook ships its own renderer for the models in this table. Each one is tested
 against the model's own chat template.
@@ -41,6 +41,7 @@ against the model's own chat template.
 | Qwen4-35B-A3B, Qwen4-35B-A3B-FP8 | `loops_cookbook.llm.renderer_extensions.qwen4:qwen4` | Qwen4 has no chat template. Its prompts come from Python in the model's repository, and Prime's renderer writes the same tokens, images included. The cookbook's renderer renders as Prime does. It also reads tool arguments as the model wrote them. |
 | DeepSeek-V4.1-Flash | `loops_cookbook.llm.renderer_extensions.deepseek_v41:v41` | Prime has a renderer for DeepSeek-V4 only. V4.1 changed the tool-call tags, the start of the prompt and the reasoning effort, and it takes images. The cookbook's renderer writes the chat template's tokens, with images expanded as the trainer counts them. It also reads tool arguments as the template wrote them. It refuses a system message after the first one, and tool-call arguments given as a JSON string. |
 | DeepSeek-V4.1-Flash-1017 | `loops_cookbook.llm.renderer_extensions.deepseek_v41:v41_1017` | It renders as the DeepSeek-V4.1-Flash renderer does, with the 1017 template's rules. That template doesn't start a turn at a message that holds only tool results, so it keeps the reasoning of an agent's tool calls in the prompt. |
+| DeepSeek-V4.1-Flash-1214 | `loops_cookbook.llm.renderer_extensions.deepseek_v41:v41_1214` | It renders with the 1017 turn rules and matches the 1214 repository's `encoding/encoding.py` tokenization. Template markers, expanded image tokens and the eight grounding markers in assistant text keep their control token IDs. Any special-token spelling in user, system or tool text tokenizes as ordinary text. |
 
 A Nemotron 3.5 Super VL config therefore needs only the model:
 
@@ -355,11 +356,12 @@ the Qwen paths against Prime's placeholder runs and the real image processors' t
 counts. Both paths have also run end to end through Loops, covering sampling, grading,
 the training datums and the audit.
 
-DeepSeek-V4.1-Flash and DeepSeek-V4.1-Flash-1017 take images through the cookbook's
-DeepSeek-V4.1 renderer. Neither checkpoint ships an image processor, so the renderer
-counts each image's tokens from its size, as the trainer does. The `contracts` job
-checks the prompts against each chat template and the counts against the trainer's
-cases. This path hasn't run end to end through Loops yet.
+DeepSeek-V4.1-Flash, DeepSeek-V4.1-Flash-1017 and DeepSeek-V4.1-Flash-1214 take images
+through the cookbook's DeepSeek-V4.1 renderers. None of the checkpoints ship an image
+processor, so the renderer counts each image's tokens from its size, as the trainer
+does. The `contracts` job checks the prompts against each reference format and the
+counts against the trainer's cases. DeepSeek-V4.1-Flash-1214 has run end to end through
+Loops, covering sampling, grading, the training datums and the audit.
 
 Gemma 4 follows Prime's Qwen convention, so it should work, but it hasn't been run.
 Kimi K2.5 renders a single placeholder per image and relies on the engine to expand it,
