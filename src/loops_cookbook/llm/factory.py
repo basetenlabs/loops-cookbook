@@ -38,6 +38,7 @@ _QWEN38 = f"{_EXTENSIONS}.qwen36:qwen38"
 _QWEN4 = f"{_EXTENSIONS}.qwen4:qwen4"
 _DEEPSEEK_V41 = f"{_EXTENSIONS}.deepseek_v41:v41"
 _DEEPSEEK_V41_1017 = f"{_EXTENSIONS}.deepseek_v41:v41_1017"
+_DEEPSEEK_V41_1214 = f"{_EXTENSIONS}.deepseek_v41:v41_1214"
 
 # The cookbook's renderer for each of these models, keyed by tokenizer name as Prime
 # matches them. It is selected when [model] renderer is not set. Each renderer is
@@ -66,6 +67,7 @@ COOKBOOK_RENDERERS: dict[str, str] = {
     "Qwen/Qwen4-35B-A3B-FP8": _QWEN4,
     "deepseek-ai/DeepSeek-V4.1-Flash": _DEEPSEEK_V41,
     "deepseek-ai/DeepSeek-V4.1-Flash-1017": _DEEPSEEK_V41_1017,
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": _DEEPSEEK_V41_1214,
 }
 
 _BY_FOLDED_NAME = {name.casefold(): path for name, path in COOKBOOK_RENDERERS.items()}

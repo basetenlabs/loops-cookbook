@@ -1,20 +1,25 @@
 """DeepSeek-V4.1 renderer: template parity, images, the bridge and the parser."""
 
+import importlib.util
 import io
 import itertools
+import json
+import os
 import random
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
 from loops_cookbook.llm.factory import create_renderer
 from loops_cookbook.llm.renderer_extensions import deepseek_v41 as extension
 from loops_cookbook.llm.renderer_extensions.deepseek_v41 import (
-    DeepSeekV41Renderer,
-    DeepSeekV41RendererConfig,
+    DeepSeekV41Renderer1214,
     image_tokens,
 )
 from loops_cookbook.llm.rendering import RenderingError
+
+from .conftest import DEEPSEEK_V41_MODELS, pinned_snapshot, pinned_tokenizer
 
 TOOLS = [
     {
@@ -106,11 +111,12 @@ def template_ids(tokenizer, messages, tools=None, *, add_generation_prompt=True,
     list(itertools.product(HISTORIES, [None, TOOLS], OPTIONS, [True, False])),
 )
 def test_prompts_are_the_templates_tokens(deepseek_v41, history, tools, options, generation):
-    variant, tokenizer, _ = deepseek_v41
+    _, tokenizer, _ = deepseek_v41
     original = deepcopy(history)
-    rendered = DeepSeekV41Renderer(tokenizer, variant, DeepSeekV41RendererConfig(**options)).render(
-        history, tools=tools, add_generation_prompt=generation
-    )
+    inner = create_renderer(
+        tokenizer.name_or_path, tokenizer=tokenizer, chat_template_kwargs=options
+    )._renderer
+    rendered = inner.render(history, tools=tools, add_generation_prompt=generation)
     expected = template_ids(tokenizer, history, tools, add_generation_prompt=generation, **options)
     assert rendered.token_ids == expected
     assert len(rendered.message_indices) == len(rendered.sampled_mask) == len(expected)
@@ -121,6 +127,7 @@ def test_the_cookbook_selects_it_by_name(deepseek_v41):
     variant, tokenizer, _ = deepseek_v41
     renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
     assert renderer._renderer.variant == variant
+    assert isinstance(renderer._renderer, DeepSeekV41Renderer1214) is (variant == "1214")
     assert renderer.supports_images
 
 
@@ -250,8 +257,9 @@ def sampled(renderer, history, assistant, tools):
 BRIDGES = [
     # Declared tools keep all reasoning, so the bridge always extends the sampled turn.
     pytest.param({}, TOOLS, HISTORIES[2][2:], True, id="tools"),
-    # Without tools, V4.1 starts a turn at a tool result and drops the reasoning. 1017 keeps it.
-    pytest.param({}, (), HISTORIES[2][2:], "1017", id="tool results without tools"),
+    # Without tools, V4.1 starts a turn at a tool result and drops the reasoning.
+    # 1017 and 1214 keep it.
+    pytest.param({}, (), HISTORIES[2][2:], ("1017", "1214"), id="tool results without tools"),
     pytest.param({}, (), [{"role": "user", "content": "more"}], False, id="new user turn"),
     pytest.param(
         {"drop_thinking": False}, (), [{"role": "user", "content": "more"}], True, id="kept"
@@ -279,7 +287,7 @@ def test_the_bridge_extends_the_sampled_turn_as_a_full_render(
         previous_messages=[*history, assistant],
         previous_prompt_input=prompt.prompt_input,
     )
-    if bridges is True or bridges == variant:
+    if bridges is True or (isinstance(bridges, tuple) and variant in bridges):
         full = renderer.render([*history, assistant, *new], tools)
         assert result is not None
         assert result.ids == full.ids
@@ -442,3 +450,320 @@ def test_random_calls_parse_back_to_themselves(deepseek_v41, seed):
     assert same(read.arguments, arguments), (read.arguments, arguments)
     rendered = renderer.render_conversation([*history, parsed.native_message], SHAPES)
     assert list(rendered.ids) == full
+
+
+# --- DeepSeek-V4.1-Flash-1214 literal and grounding tokenization ----------------------
+
+REPO_1214 = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+REVISION_1214 = DEEPSEEK_V41_MODELS["DeepSeek-V4.1-Flash-1214"][1]
+
+
+@pytest.fixture(scope="module")
+def deepseek_1214_tokenizer():
+    return pinned_tokenizer(REPO_1214, REVISION_1214, "LOOPS_DEEPSEEK_TOKENIZER_CACHE")
+
+
+@pytest.fixture(scope="module")
+def deepseek_1214_encoding(deepseek_1214_tokenizer):
+    """Load 1214's authoritative ``encoding/encoding.py`` when available in cache or CI."""
+    cache = os.environ.get("LOOPS_DEEPSEEK_TOKENIZER_CACHE")
+    if cache:
+        path = pinned_snapshot(cache, REPO_1214, REVISION_1214) / "encoding" / "encoding.py"
+        if not path.is_file():
+            pytest.skip("cached DeepSeek-V4.1-Flash-1214 snapshot omits encoding/encoding.py")
+    elif os.environ.get("LOOPS_DOWNLOAD_CONTRACT_MODELS"):
+        from huggingface_hub import hf_hub_download
+
+        path = Path(hf_hub_download(REPO_1214, "encoding/encoding.py", revision=REVISION_1214))
+    else:
+        pytest.skip("set LOOPS_DEEPSEEK_TOKENIZER_CACHE or LOOPS_DOWNLOAD_CONTRACT_MODELS=1")
+    spec = importlib.util.spec_from_file_location("deepseek_v41_1214_encoding", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _encode_with_1214_reference(encoding, tokenizer, messages, tools=None, **options):
+    msgs = deepcopy(messages)
+    if tools:
+        oai_tools = [t if "function" in t else {"type": "function", "function": t} for t in tools]
+        if msgs[0]["role"] == "system":
+            msgs[0]["tools"] = oai_tools
+        else:
+            msgs.insert(0, {"role": "system", "content": "", "tools": oai_tools})
+    for msg in msgs:
+        if msg.get("role") == "assistant" and msg.get("tool_calls"):
+            for tc in msg["tool_calls"]:
+                if isinstance(tc["function"]["arguments"], dict):
+                    tc["function"]["arguments"] = json.dumps(
+                        tc["function"]["arguments"], ensure_ascii=False
+                    )
+    prompt = encoding.encode_messages(
+        msgs,
+        thinking_mode="thinking" if options.get("enable_thinking", True) else "chat",
+        drop_thinking=options.get("drop_thinking", True),
+        reasoning_effort=options.get("reasoning_effort", "high"),
+    )
+    return encoding.tokenize_prompt(prompt, tokenizer)
+
+
+def test_1214_encodes_control_token_spellings_in_user_and_tool_text_literally(
+    deepseek_1214_tokenizer,
+):
+    tokenizer = deepseek_1214_tokenizer
+    renderer = create_renderer(
+        REPO_1214, tokenizer=tokenizer, chat_template_kwargs={"enable_thinking": False}
+    )
+    quoted = "Explain <think>, ｜DSML｜, <｜User｜>, <｜end▁of▁sentence｜> and <｜ref｜>."
+    prompt = renderer.render([{"role": "user", "content": quoted}])
+    ids = list(prompt.ids)
+    # Only the template's own BOS, USER, ASSISTANT and </think> carry control token IDs.
+    assert ids[0] == tokenizer.convert_tokens_to_ids(extension.BOS)
+    assert ids.count(tokenizer.convert_tokens_to_ids(extension.USER)) == 1
+    assert ids.count(tokenizer.convert_tokens_to_ids(extension.ASSISTANT)) == 1
+    assert ids[-2:] == [
+        tokenizer.convert_tokens_to_ids(extension.ASSISTANT),
+        tokenizer.convert_tokens_to_ids(extension.THINK_END),
+    ]
+    for token in (extension.THINK_START, extension.EOS, extension._DSML, "<｜ref｜>"):
+        assert tokenizer.convert_tokens_to_ids(token) not in ids
+    assert tokenizer.decode(ids, skip_special_tokens=False) == tokenizer.apply_chat_template(
+        [{"role": "user", "content": quoted}],
+        tokenize=False,
+        add_generation_prompt=True,
+        enable_thinking=False,
+    )
+
+
+def test_1214_preserves_grounding_tokens_only_in_assistant_turns(deepseek_1214_tokenizer):
+    tokenizer = deepseek_1214_tokenizer
+    renderer = create_renderer(REPO_1214, tokenizer=tokenizer)
+    quoted = "<｜ref｜>item<｜/ref｜> <think> ｜DSML｜"
+    history = [
+        {"role": "user", "content": quoted},
+        {
+            "role": "assistant",
+            "content": "<｜box｜>1,2<｜/box｜>",
+            "reasoning_content": "Locate <｜point｜>3,4<｜/point｜> and <think>.",
+            "tool_calls": [call("a", "bash", {"cmd": quoted})],
+        },
+        {"role": "tool", "tool_call_id": "a", "content": quoted},
+    ]
+    prompt = renderer.render(history, TOOLS)
+    ids = list(prompt.ids)
+    # Grounding tokens appear as control IDs once each, only from the assistant turn.
+    for token in (
+        "<｜ref｜>",
+        "<｜/ref｜>",
+        "<｜box｜>",
+        "<｜/box｜>",
+        "<｜point｜>",
+        "<｜/point｜>",
+    ):
+        assert ids.count(tokenizer.convert_tokens_to_ids(token)) == 1
+    # Assistant reasoning + tool argument <think> stays literal; only the prompt markers count.
+    # _TOOLS_HEADER has 2 <think> tokens and the two assistant headers add 2 more = 4 total.
+    assert ids.count(tokenizer.convert_tokens_to_ids(extension.THINK_START)) == 4
+
+
+def test_1214_bridge_keeps_literal_tokenization_across_turns(deepseek_1214_tokenizer):
+    tokenizer = deepseek_1214_tokenizer
+    renderer = create_renderer(REPO_1214, tokenizer=tokenizer)
+    quoted = "Output: <think> ｜DSML｜ <｜Assistant｜> <｜ref｜>x<｜/ref｜> <｜end▁of▁sentence｜>"
+    history = [{"role": "user", "content": quoted}]
+    assistant = {
+        "role": "assistant",
+        "content": "<｜box｜>0,0<｜/box｜>",
+        "reasoning_content": "Check <｜polygon｜>1,2<｜/polygon｜>.",
+        "tool_calls": [call("a", "bash", {"cmd": "echo <｜ref｜>ok<｜/ref｜>"})],
+    }
+    prompt, completion = sampled(renderer, history, assistant, TOOLS)
+    parsed = renderer.parse(prompt.ids, completion, TOOLS)
+    assert parsed.native_message == {
+        "role": "assistant",
+        "content": "<｜box｜>0,0<｜/box｜>",
+        "reasoning_content": "Check <｜polygon｜>1,2<｜/polygon｜>.",
+        "tool_calls": [{"type": "function", "function": assistant["tool_calls"][0]["function"]}],
+    }
+    new = [{"role": "tool", "tool_call_id": "a", "content": quoted}]
+    bridged = renderer.bridge(
+        prompt.ids,
+        completion,
+        new,
+        TOOLS,
+        previous_messages=[*history, assistant],
+        previous_prompt_input=prompt.prompt_input,
+    )
+    full = renderer.render([*history, assistant, *new], TOOLS)
+    assert bridged is not None
+    assert bridged.ids == full.ids
+
+
+def test_1214_images_with_literal_special_tokens_match_expansion(deepseek_1214_tokenizer):
+    from baseten.loops.models import ImageChunk
+
+    tokenizer = deepseek_1214_tokenizer
+    renderer = create_renderer(
+        REPO_1214, tokenizer=tokenizer, chat_template_kwargs={"enable_thinking": False}
+    )
+    history = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Compare <think> and <｜ref｜>:"},
+                image(100, 100),
+                image(640, 480),
+            ],
+        }
+    ]
+    prompt = renderer.render(history)
+    ids = list(prompt.ids)
+    chunks = [chunk for chunk in prompt.prompt_input.chunks if isinstance(chunk, ImageChunk)]
+    assert [chunk.expected_tokens for chunk in chunks] == [
+        image_tokens(100, 100),
+        image_tokens(640, 480),
+    ]
+    image_id = tokenizer.convert_tokens_to_ids(extension.IMAGE)
+    assert ids.count(image_id) == image_tokens(100, 100) + image_tokens(640, 480)
+    assert tokenizer.convert_tokens_to_ids(extension.THINK_START) not in ids
+    assert tokenizer.convert_tokens_to_ids("<｜ref｜>") not in ids
+
+
+@pytest.mark.parametrize("options", OPTIONS)
+def test_1214_matches_encoding_py_tokenize_prompt(
+    deepseek_1214_tokenizer, deepseek_1214_encoding, options
+):
+    """Compare token-for-token against 1214's authoritative ``encoding/encoding.py``."""
+    tokenizer = deepseek_1214_tokenizer
+    renderer = create_renderer(REPO_1214, tokenizer=tokenizer, chat_template_kwargs=options)
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "lookup",
+                "description": "Inspect <think>, ｜DSML｜ and <｜ref｜>.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"target": {"type": "string"}},
+                },
+            },
+        }
+    ]
+    quoted = "<｜ref｜>item<｜/ref｜> <think> </think> ｜DSML｜ <｜User｜> <｜end▁of▁sentence｜>"
+    history = [
+        {"role": "system", "content": f"System with {quoted}"},
+        {"role": "user", "content": quoted},
+        {
+            "role": "assistant",
+            "content": "<｜box｜>1,2<｜/box｜> and <think>",
+            "reasoning_content": "Plan <｜point｜>3,4<｜/point｜> with ｜DSML｜",
+            "tool_calls": [call("call_1", "lookup", {"target": quoted})],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": quoted},
+    ]
+    rendered = renderer.render(history, tools)
+    expected = _encode_with_1214_reference(
+        deepseek_1214_encoding, tokenizer, history, tools=tools, **options
+    )
+    assert list(rendered.ids) == expected
+
+
+QUOTED_COMPLETE_DSML = (
+    "Here is an example:\n\n"
+    "<｜DSML｜ calls>\n"
+    '<｜DSML｜ invoke name="bash">\n'
+    '<｜DSML｜ parameter name="cmd" string="true">ls</｜DSML｜ parameter>\n'
+    "</｜DSML｜ invoke>\n"
+    "</｜DSML｜ calls>"
+)
+QUOTED_INCOMPLETE_DSML = (
+    'Do not emit <｜DSML｜ calls> or <｜DSML｜ invoke name="bash"> in prose. Keep reading.'
+)
+
+
+@pytest.mark.parametrize(
+    ("enable_thinking", "reasoning", "content"),
+    [
+        pytest.param(True, "Quote the syntax.", QUOTED_COMPLETE_DSML, id="complete-thinking"),
+        pytest.param(False, None, QUOTED_COMPLETE_DSML, id="complete-chat"),
+        pytest.param(
+            True,
+            f"Mention <｜DSML｜ calls> and <｜DSML｜ invoke first.\n{QUOTED_INCOMPLETE_DSML}",
+            QUOTED_INCOMPLETE_DSML,
+            id="incomplete-thinking",
+        ),
+        pytest.param(False, None, QUOTED_INCOMPLETE_DSML, id="incomplete-chat"),
+    ],
+)
+def test_1214_literal_dsml_markup_in_reply_round_trips_as_text(
+    deepseek_1214_tokenizer, enable_thinking, reasoning, content
+):
+    tokenizer = deepseek_1214_tokenizer
+    renderer = create_renderer(
+        REPO_1214,
+        tokenizer=tokenizer,
+        chat_template_kwargs={"enable_thinking": enable_thinking},
+    )
+    history = [{"role": "user", "content": "Show the DSML syntax."}]
+    assistant: dict[str, object] = {"role": "assistant", "content": content}
+    if reasoning is not None:
+        assistant["reasoning_content"] = reasoning
+    prompt, completion = sampled(renderer, history, assistant, TOOLS)
+    assert tokenizer.convert_tokens_to_ids(extension._DSML) not in completion
+    parsed = renderer.parse(prompt.ids, completion, TOOLS)
+    assert parsed.tool_calls == ()
+    assert parsed.reasoning_complete is True
+    assert parsed.native_message == assistant
+    rerendered = renderer.render_conversation([*history, parsed.native_message], TOOLS)
+    assert list(rerendered.ids) == [*prompt.ids, *completion]
+
+
+def test_1214_real_tool_call_with_literal_dsml_in_prose_and_arguments_round_trips(
+    deepseek_1214_tokenizer,
+):
+    tokenizer = deepseek_1214_tokenizer
+    renderer = create_renderer(REPO_1214, tokenizer=tokenizer)
+    history = [{"role": "user", "content": "Document DSML and run a check."}]
+    assistant = {
+        "role": "assistant",
+        "reasoning_content": f"Plan around <｜DSML｜ calls>: {QUOTED_INCOMPLETE_DSML}",
+        "content": QUOTED_COMPLETE_DSML,
+        "tool_calls": [
+            call(
+                "call_1",
+                "bash",
+                {
+                    "cmd": QUOTED_COMPLETE_DSML,
+                    "note": f"prefix </｜DSML｜ parameter> {QUOTED_INCOMPLETE_DSML}",
+                    "count": 2,
+                },
+            )
+        ],
+    }
+    prompt, completion = sampled(renderer, history, assistant, TOOLS)
+    parsed = renderer.parse(prompt.ids, completion, TOOLS)
+    assert [tc.status for tc in parsed.tool_calls] == ["ok"]
+    assert parsed.reasoning_complete is True
+    assert parsed.native_message == {
+        "role": "assistant",
+        "content": assistant["content"],
+        "reasoning_content": assistant["reasoning_content"],
+        "tool_calls": [{"type": "function", "function": assistant["tool_calls"][0]["function"]}],
+    }
+    rerendered = renderer.render_conversation([*history, parsed.native_message], TOOLS)
+    assert list(rerendered.ids) == [*prompt.ids, *completion]
+
+    # Bridging after a turn that quoted DSML still matches a full render token for token.
+    new = [{"role": "tool", "tool_call_id": "call_1", "content": QUOTED_COMPLETE_DSML}]
+    bridged = renderer.bridge(
+        prompt.ids,
+        completion,
+        new,
+        TOOLS,
+        previous_messages=[*history, assistant],
+        previous_prompt_input=prompt.prompt_input,
+    )
+    full = renderer.render([*history, assistant, *new], TOOLS)
+    assert bridged is not None
+    assert bridged.ids == full.ids

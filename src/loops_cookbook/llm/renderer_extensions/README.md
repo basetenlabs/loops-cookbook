@@ -158,10 +158,10 @@ the tests skip unless `LOOPS_MUSE_TOKENIZER_CACHE` points at a hub cache that ho
 pinned snapshot, or `LOOPS_DOWNLOAD_CONTRACT_MODELS=1` downloads it with an `HF_TOKEN`
 that has access.
 
-## DeepSeek-V4.1-Flash and DeepSeek-V4.1-Flash-1017 (`deepseek_v41.py`)
+## DeepSeek-V4.1-Flash, -1017 and -1214 (`deepseek_v41.py`)
 
-This extension renders both DeepSeek-V4.1 checkpoints as their `chat_template.jinja`
-does. Prime 0.2.0 has a renderer for DeepSeek-V4 only. V4.1 changed four things that
+This extension renders all three DeepSeek-V4.1 checkpoints as their reference formats
+do. Prime 0.2.0 has a renderer for DeepSeek-V4 only. V4.1 changed four things that
 change the tokens:
 
 - The tool-call tags have a space after `｜DSML｜`, as in `<｜DSML｜ calls>`.
@@ -170,31 +170,38 @@ change the tokens:
 - The reasoning effort is a number from 1 to 100, written as `Reasoning Effort: 75 (...)`.
 - Images render as `<｜deepseek_image｜>`.
 
-So the extension doesn't subclass Prime's V4 renderer. It renders the template's text
-itself and tokenizes that text in one pass, as `apply_chat_template` does. It uses
-Prime only for the result types, `trim_to_turn_close` and `scan_tagged_response`.
+So the extension doesn't subclass Prime's V4 renderer. It renders the prompt text itself
+and uses Prime only for the result types, `trim_to_turn_close` and the V4 grammar
+transitions. Its response parser requires the `｜DSML｜` control token ID for structural
+DSML delimiters, matching vLLM's `deepseek_v41` parser so ordinary-token spellings quoted
+in assistant text stay literal. `DeepSeekV41Renderer` serves V4.1 and 1017 and tokenizes
+the rendered text in one pass, as `apply_chat_template` does. `DeepSeekV41Renderer1214`
+subclasses it and tokenizes literal slices through a copy of the fast tokenizer backend
+with `added_tokens` removed, emitting control token IDs only for template markers,
+expanded image placeholders and the eight grounding markers in assistant text. That
+matches the 1214 repository's authoritative `encoding/encoding.py` (`tokenize_prompt`).
 
 The extension renders what agents send, and it refuses the rest instead of copying
 every quirk of the template. It refuses these inputs:
 
 - a system message after the first one, which Prime's V4.1 work also refuses;
 - an image in a system or assistant message, which the Qwen renderers also refuse;
-- tool-call arguments given as a JSON string, which the 1017 template also refuses;
+- tool-call arguments given as a JSON string, which the 1017 and 1214 templates also refuse;
 - a tool message without content, and the template's own message keys, such as `task`.
 
 Its options are one pydantic config, as GLM-5.3's are. They are `enable_thinking`,
-`drop_thinking` and `reasoning_effort`. Both templates read these names, and both give
-`low`, `high` and `max` the same budgets.
+`drop_thinking` and `reasoning_effort`. All three templates read these names, and all
+three give `low`, `high` and `max` the same budgets.
 Prime's open PR for V4.1 (PrimeIntellect-ai/renderers#192) has no tool calls, no images
 and no bridge. When a Prime release has a V4.1 renderer that matches the template,
 compare it with this extension.
 
-The two checkpoints differ in when a turn starts. The template drops the reasoning of
+The checkpoints differ in when a turn starts. The template drops the reasoning of
 assistant messages before the last turn, unless the conversation declares tools or
 `drop_thinking` is false. V4.1 starts a turn at every user message, and a message that
-holds only tool results counts as one. 1017 starts a turn only at a user message that
-holds text or an image. So without tools, 1017 keeps the reasoning of an agent's tool
-calls, and V4.1 drops it at the first tool result.
+holds only tool results counts as one. 1017 and 1214 start a turn only at a user message
+that holds text or an image. So without tools, 1017 and 1214 keep the reasoning of an
+agent's tool calls, and V4.1 drops it at the first tool result.
 
 The template writes one `<｜deepseek_image｜>` for each image, and the engine expands it.
 The trainer needs the expanded form. The checkpoints ship no image processor, so
@@ -213,11 +220,12 @@ The parser reads each argument by the `string=` flag that the template writes. A
 JSON, or as its text when it isn't JSON, for the tool to judge. A call to a tool that
 isn't declared is `unknown_tool`, and it keeps its message.
 
-`tests/contracts/test_deepseek_v41_extension.py` pins both template revisions. It
-compares prompts with each template under every option, and images with the template
-after expansion. It also tests the bridge against a full render, and the parser against
-what the template wrote. `tests/unit/llm/test_deepseek_v41.py` checks the image token
-counts against the trainer's own cases.
+`tests/contracts/test_deepseek_v41_extension.py` pins all three checkpoint revisions. It
+compares prompts with each template under every option, compares 1214 against
+`encoding/encoding.py`'s `tokenize_prompt`, and compares images with the template after
+expansion. It also tests the bridge against a full render, and the parser against what
+the template wrote. `tests/unit/llm/test_deepseek_v41.py` checks the image token counts
+against the trainer's own cases.
 
 ## Tool arguments as the template wrote them (`arguments.py`)
 

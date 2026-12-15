@@ -1,25 +1,31 @@
-"""The cookbook's renderer for DeepSeek-V4.1-Flash and DeepSeek-V4.1-Flash-1017.
+"""The cookbook's renderers for DeepSeek-V4.1-Flash, -1017 and -1214.
 
-It follows each checkpoint's ``chat_template.jinja``: DeepSeek-V4.1-Flash at revision
-314113f8a7dadb388215396ba5fbee2c610a04d6, and DeepSeek-V4.1-Flash-1017 at revision
-08c8657f02291e11b6f6b63e0e16014f8e748518. Prime 0.2.0 has a renderer for V4 only. V4.1
+Each renderer follows its checkpoint's reference format: DeepSeek-V4.1-Flash at revision
+314113f8a7dadb388215396ba5fbee2c610a04d6, DeepSeek-V4.1-Flash-1017 at revision
+08c8657f02291e11b6f6b63e0e16014f8e748518, and DeepSeek-V4.1-Flash-1214 at revision
+1589ebaad349c28fa53ee02584ff0b48c1728522. Prime 0.2.0 has a renderer for V4 only. V4.1
 renamed the tool-call tags, opens the prompt with ``<｜System｜>``, writes the reasoning
-effort as a number and takes images. So this module writes the template's text itself,
-and it uses Prime only for the result types, the turn-close helper and the scanner.
+effort as a number and takes images. So this module writes the prompt text itself, and it
+uses Prime only for the result types, the turn-close helper and the V4 grammar
+transitions. Structural DSML tags require the ``｜DSML｜`` control token ID during parsing,
+so ordinary-token spellings quoted in assistant text stay literal.
 
 It renders what agents send, and it refuses the rest instead of copying every template
 quirk. It refuses a system message after the first one, as Prime's V4.1 work does. It
 takes images in user and tool messages, as the Qwen renderers do.
 
 The template writes one ``<｜deepseek_image｜>`` per image, and the inference engine
-expands it. The trainer needs the expanded form, so this renderer writes the token once
+expands it. The trainer needs the expanded form, so these renderers write the token once
 for each image token. The checkpoints ship no image processor. The count comes from the
 image's size, as the trainer's ``deepseek_v41_image_tokens`` computes it.
 
-The two checkpoints differ only in when a turn starts, which decides whose reasoning the
-template drops. V4.1 starts a turn at every user message, tool results included. 1017
-starts one only at a user message that holds text or an image. Neither drops reasoning
-when the conversation declares tools.
+The checkpoints differ in two ways. First, V4.1 starts a turn at every user message,
+tool results included, which decides whose reasoning the template drops. 1017 and 1214
+start a turn only at a user message that holds text or an image. None of them drop
+reasoning when the conversation declares tools. Second, 1214's authoritative
+``encoding/encoding.py`` tokenizes special-token spellings in user, system and tool text
+as ordinary text instead of control tokens. Only template markers, image placeholders
+and the eight grounding markers in assistant text keep their control token IDs.
 """
 
 from __future__ import annotations
@@ -30,7 +36,7 @@ import io
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
@@ -45,9 +51,9 @@ from renderers.base import (
     extract_message_tool_names,
     trim_to_turn_close,
 )
-from renderers.tagged import DEEPSEEK_V4_GRAMMAR, TaggedGrammar, scan_tagged_response
+from renderers.tagged import DEEPSEEK_V4_GRAMMAR
 
-Variant = Literal["v4.1", "1017"]
+Variant = Literal["v4.1", "1017", "1214"]
 
 BOS, EOS = "<｜begin▁of▁sentence｜>", "<｜end▁of▁sentence｜>"
 SYSTEM, USER, ASSISTANT = "<｜System｜>", "<｜User｜>", "<｜Assistant｜>"
@@ -55,6 +61,19 @@ THINK_START, THINK_END = "<think>", "</think>"
 IMAGE = "<｜deepseek_image｜>"
 _DSML = "｜DSML｜"
 _CALLS, _INVOKE, _PARAMETER = f"{_DSML} calls", f"{_DSML} invoke", f"{_DSML} parameter"
+
+# The eight grounding markers that 1214 keeps as control tokens in assistant text.
+_GROUNDING_TOKENS = (
+    "<｜/polygon｜>",
+    "<｜polygon｜>",
+    "<｜/point｜>",
+    "<｜point｜>",
+    "<｜/box｜>",
+    "<｜box｜>",
+    "<｜/ref｜>",
+    "<｜ref｜>",
+)
+_GROUNDING_PATTERN = re.compile("|".join(re.escape(token) for token in _GROUNDING_TOKENS))
 
 _TOOLS_HEADER = (
     "## Tools\n\nYou have access to a set of tools to help answer the user's question. "
@@ -73,24 +92,40 @@ _TOOLS_FOOTER = (
     "\n\nYou MUST strictly follow the above defined tool name and parameter schemas to "
     "invoke tool calls.\n"
 )
+_TOOLS_CONTROL = re.compile("|".join(re.escape(token) for token in (_DSML, THINK_START, THINK_END)))
 
-# vLLM's deepseek_v41 tool parser: V4's states, with V4.1's tag names.
-_GRAMMAR = TaggedGrammar(
-    DEEPSEEK_V4_GRAMMAR.transitions,
-    {
-        f"<{_CALLS}>": "section_start",
-        f"</{_CALLS}>": "section_end",
-        f"<{_INVOKE}": "tool_start",
-        f"</{_INVOKE}>": "tool_end",
-    },
+
+def _split_controls(text: str, pattern: re.Pattern[str]) -> tuple[tuple[str, bool], ...]:
+    parts: list[tuple[str, bool]] = []
+    cursor = 0
+    for match in pattern.finditer(text):
+        if match.start() > cursor:
+            parts.append((text[cursor : match.start()], False))
+        parts.append((match.group(0), True))
+        cursor = match.end()
+    if cursor < len(text):
+        parts.append((text[cursor:], False))
+    return tuple(parts)
+
+
+_TOOLS_HEADER_PARTS = _split_controls(_TOOLS_HEADER, _TOOLS_CONTROL)
+
+# Structural DSML markers guarded on the ``｜DSML｜`` control token ID, matching
+# vLLM's ``deepseek_v41`` parser. Ordinary-token spellings of these tags stay text.
+_DSML_MARKERS: tuple[tuple[str, str, str], ...] = (
+    ("</", " calls>", "section_end"),
+    ("<", " calls>", "section_start"),
+    ("</", " invoke>", "tool_end"),
+    ("<", " invoke", "tool_start"),
 )
 _HEADER = re.compile(rf'<{re.escape(_INVOKE)} name="(.*?)">\n', re.DOTALL)
-_PARAMETER_BLOCK = re.compile(
-    rf'<{re.escape(_PARAMETER)} name="(.*?)" string="(true|false)">(.*?)</{re.escape(_PARAMETER)}>',
+_PARAM_OPEN = re.compile(
+    rf'<{re.escape(_PARAMETER)} name="(.*?)" string="(true|false)">',
     re.DOTALL,
 )
+_PARAM_CLOSE = f"</{_PARAMETER}>"
 
-# The vision_config of both checkpoints. tests/contracts checks it against config.json.
+# The vision_config of every checkpoint. tests/contracts checks it against config.json.
 PATCH_SIZE, DOWNSAMPLE_RATIO, MAX_IMAGE_TOKENS, MIN_PIXELS = 14, 3, 1024, 295936
 
 
@@ -268,33 +303,59 @@ def _sorted_results(items: list, call_ids: Sequence[Any], call_id) -> list:
     return [next(ordered) if call_id(item) is not None else item for item in items]
 
 
-def _tool_schemas(tools: Sequence[Mapping[str, Any]]) -> str:
+def _write_tool_schemas(writer: _Writer, tools: Sequence[Mapping[str, Any]], owner: int) -> None:
     schemas = []
     for tool in tools:
         function = tool.get("function", tool)
         if tool.get("namespace") is not None or function.get("namespace") is not None:
             raise ValueError("the DeepSeek-V4.1 renderer does not render tool namespaces")
         schemas.append(json.dumps(dict(function), ensure_ascii=False))
-    return _TOOLS_HEADER + "\n".join(schemas) + _TOOLS_FOOTER
+    writer.write("\n\n", owner)
+    for part, is_control in _TOOLS_HEADER_PARTS:
+        if is_control:
+            writer.control(part, owner)
+        else:
+            writer.write(part, owner)
+    writer.write("\n".join(schemas) + _TOOLS_FOOTER, owner)
 
 
-def _tool_calls(calls: Sequence[Mapping[str, Any]]) -> str:
-    invokes = []
-    for call in calls:
+def _write_tool_calls(writer: _Writer, calls: Sequence[Mapping[str, Any]], owner: int) -> None:
+    writer.write("\n\n<", owner, sampled=True)
+    writer.control(_DSML, owner, sampled=True)
+    writer.write(" calls>\n", owner, sampled=True)
+    for invoke_index, call in enumerate(calls):
+        if invoke_index:
+            writer.write("\n", owner, sampled=True)
         function = call.get("function") or {}
         arguments = function.get("arguments")
         if not isinstance(arguments, Mapping):
             raise TypeError("DeepSeek-V4.1 tool call arguments must be an object")
-        lines = [
-            f'<{_PARAMETER} name="{key}" string="{"true" if isinstance(value, str) else "false"}">'
-            f"{value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
-            f"</{_PARAMETER}>"
-            for key, value in arguments.items()
-        ]
-        invokes.append(
-            f'<{_INVOKE} name="{function.get("name")}">\n' + "\n".join(lines) + f"\n</{_INVOKE}>"
-        )
-    return f"\n\n<{_CALLS}>\n" + "\n".join(invokes) + f"\n</{_CALLS}>"
+        writer.write("<", owner, sampled=True)
+        writer.control(_DSML, owner, sampled=True)
+        writer.write(f' invoke name="{function.get("name")}">\n', owner, sampled=True)
+        for param_index, (key, value) in enumerate(arguments.items()):
+            if param_index:
+                writer.write("\n", owner, sampled=True)
+            writer.write("<", owner, sampled=True)
+            writer.control(_DSML, owner, sampled=True)
+            writer.write(' parameter name="', owner, sampled=True)
+            writer.assistant_text(str(key), owner, sampled=True)
+            is_str = isinstance(value, str)
+            writer.write(f'" string="{"true" if is_str else "false"}">', owner, sampled=True)
+            writer.assistant_text(
+                value if is_str else json.dumps(value, ensure_ascii=False),
+                owner,
+                sampled=True,
+            )
+            writer.write("</", owner, sampled=True)
+            writer.control(_DSML, owner, sampled=True)
+            writer.write(" parameter>", owner, sampled=True)
+        writer.write("\n</", owner, sampled=True)
+        writer.control(_DSML, owner, sampled=True)
+        writer.write(" invoke>", owner, sampled=True)
+    writer.write("\n</", owner, sampled=True)
+    writer.control(_DSML, owner, sampled=True)
+    writer.write(" calls>", owner, sampled=True)
 
 
 def _runs(ids: Sequence[int], token: int) -> list[PlaceholderRange]:
@@ -341,6 +402,7 @@ class DeepSeekV41Renderer:
         self._think_start = self._token_id(THINK_START)
         self._think_end = self._token_id(THINK_END)
         self._image = self._token_id(IMAGE)
+        self._dsml = self._token_id(_DSML)
         self._image_cache: dict[str, int] = {}
 
     def _token_id(self, text: str) -> int:
@@ -376,9 +438,9 @@ class DeepSeekV41Renderer:
         last_turn = max((i for i, turn in enumerate(turns) if self._starts_turn(turn)), default=-1)
 
         writer = _Writer()
-        writer.write(BOS, -1)
+        writer.control(BOS, -1)
         if thinking or turns[0].role == "system":
-            writer.write(SYSTEM, -1)
+            writer.control(SYSTEM, -1)
         if thinking:
             writer.write(
                 f"Reasoning Effort: {self.config.budget} (range 1-100, the higher the value, "
@@ -389,30 +451,32 @@ class DeepSeekV41Renderer:
             if turn.role == "system":
                 writer.pieces(_pieces(turn.message.get("content") or "", images=False), turn.owner)
                 if tools:
-                    writer.write("\n\n" + _tool_schemas(tools), turn.owner)
+                    _write_tool_schemas(writer, tools, turn.owner)
             elif turn.role == "user":
                 self._user(writer, turn)
             else:
                 message = turn.message
                 if thinking and (not drop or index > last_turn):
                     reasoning = message.get("reasoning_content") or ""
-                    writer.write(reasoning + THINK_END, turn.owner, sampled=True)
+                    writer.assistant_text(reasoning, turn.owner, sampled=True)
+                    writer.control(THINK_END, turn.owner, sampled=True)
                 content = _pieces(message.get("content") or "", images=False)
-                writer.pieces(content, turn.owner, sampled=True)
+                writer.pieces(content, turn.owner, sampled=True, assistant=True)
                 if message.get("tool_calls"):
-                    writer.write(_tool_calls(message["tool_calls"]), turn.owner, sampled=True)
-                writer.write(EOS, turn.owner, sampled=True)
+                    _write_tool_calls(writer, message["tool_calls"], turn.owner)
+                writer.control(EOS, turn.owner, sampled=True)
             following = turns[index + 1].role if index + 1 < len(turns) else None
             if turn.role == "user" and (
                 following == "assistant" or following is None and add_generation_prompt
             ):
                 opens_reasoning = thinking and (not drop or index >= last_turn)
-                writer.write(ASSISTANT + (THINK_START if opens_reasoning else THINK_END), -1)
+                writer.control(ASSISTANT, -1)
+                writer.control(THINK_START if opens_reasoning else THINK_END, -1)
         return self._tokens(writer, messages)
 
     @staticmethod
     def _user(writer: _Writer, turn: _Turn) -> None:
-        writer.write(USER, turn.owner)
+        writer.control(USER, turn.owner)
         for number, block in enumerate(turn.blocks):
             if number:
                 writer.write("\n\n", block.owner)
@@ -510,7 +574,8 @@ class DeepSeekV41Renderer:
         writer = _Writer()
         self._user(writer, turn)
         # A continuation always ends at or after the last turn, so reasoning opens.
-        writer.write(ASSISTANT + (THINK_START if config.enable_thinking else THINK_END), -1)
+        writer.control(ASSISTANT, -1)
+        writer.control(THINK_START if config.enable_thinking else THINK_END, -1)
         try:
             return self._tokens(writer, new_messages, prefix)
         except (ValueError, TypeError):
@@ -521,9 +586,11 @@ class DeepSeekV41Renderer:
     def parse_response(self, token_ids, *, tools=None, prompt_ids=None) -> ParsedResponse:
         """Read a completion, and read each tool argument back as the template wrote it.
 
-        The template marks each argument with ``string="true"`` or ``string="false"``. A
-        string comes back exactly as written. Any other value comes back as its JSON, or
-        as the text when it isn't JSON, for the tool to judge.
+        Structural DSML tags require the ``｜DSML｜`` control token ID, so ordinary-token
+        spellings quoted in assistant text stay literal. The template marks each argument
+        with ``string="true"`` or ``string="false"``. A string comes back exactly as
+        written. Any other value comes back as its JSON, or as the text when it isn't
+        JSON, for the tool to judge.
         """
         ids = list(token_ids)
         if self._eos in ids:
@@ -531,43 +598,255 @@ class DeepSeekV41Renderer:
         thinking = (
             prompt_ids[-1] == self._think_start if prompt_ids else self.config.enable_thinking
         )
-        scanned = scan_tagged_response(
+        reasoning_open, reasoning, content, tools_blocks = _scan_dsml_response(
             self._tokenizer,
             ids,
             thinking=thinking,
-            atomic_markers={self._think_start: "think_start", self._think_end: "think_end"},
-            grammar=_GRAMMAR,
+            think_start_id=self._think_start,
+            think_end_id=self._think_end,
+            dsml_id=self._dsml,
         )
-        content = scanned.content
-        if scanned.tools and content.endswith("\n\n"):
+        if tools_blocks and content.endswith("\n\n"):
             # The template writes a blank line between the content and the calls.
             content = content[:-2]
         declared = {tool.get("function", tool).get("name") for tool in tools or ()}
         return ParsedResponse(
             content=content,
-            reasoning_content=scanned.boundary.text,
-            tool_calls=[_read_call(block, declared) for block in scanned.tools],
-            reasoning_complete=not scanned.boundary.is_open,
+            reasoning_content=reasoning,
+            tool_calls=[_read_call(block, declared) for block in tools_blocks],
+            reasoning_complete=not reasoning_open,
         )
 
 
-def _read_call(block, declared: set[Any]) -> ParsedToolCall:
+@dataclass(frozen=True)
+class _Lexeme:
+    terminal: str
+    text: str
+    start: int
+    end: int
+    dsml_offset: int | None = None
+
+
+@dataclass(frozen=True)
+class _ToolBlock:
+    text: str
+    token_span: tuple[int, int]
+    closed: bool
+    dsml_offsets: frozenset[int]
+
+
+def _decode(tokenizer, ids: Sequence[int]) -> str:
+    return tokenizer.decode(ids, skip_special_tokens=False) if ids else ""
+
+
+def _token_start(tokenizer, slice_ids: Sequence[int], base: int, suffix: str) -> int:
+    """Return the first token index in ``slice_ids`` that completes ``suffix``."""
+    for pos in range(len(slice_ids) - 1, -1, -1):
+        if _decode(tokenizer, slice_ids[pos:]).endswith(suffix):
+            return base + pos
+    return base
+
+
+def _token_end(tokenizer, slice_ids: Sequence[int], base: int, prefix: str) -> int:
+    """Return the exclusive token index in ``slice_ids`` that covers ``prefix``."""
+    for pos in range(1, len(slice_ids) + 1):
+        if _decode(tokenizer, slice_ids[:pos]).startswith(prefix):
+            return base + pos
+    return base + len(slice_ids)
+
+
+def _lex_dsml_run(
+    tokenizer,
+    ids: Sequence[int],
+    run_start: int,
+    run_end: int,
+    dsml_id: int,
+) -> Iterator[_Lexeme]:
+    """Emit DSML terminals only where ``dsml_id`` produced the inner ``｜DSML｜`` token."""
+    positions = [i for i in range(run_start, run_end) if ids[i] == dsml_id]
+    if not positions:
+        if run_start < run_end:
+            yield _Lexeme("text", _decode(tokenizer, ids[run_start:run_end]), run_start, run_end)
+        return
+
+    bounds = [run_start, *(pos + 1 for pos in positions)]
+    ends = [*positions, run_end]
+    slices = [ids[start:end] for start, end in zip(bounds, ends)]
+    texts = [_decode(tokenizer, chunk) for chunk in slices]
+
+    consumed_left = 0
+    for j, pos in enumerate(positions):
+        rem = texts[j][consumed_left:]
+        right = texts[j + 1]
+        matched: tuple[str, str, str] | None = None
+        for before, after, terminal in _DSML_MARKERS:
+            if rem.endswith(before) and right.startswith(after):
+                matched = (before, after, terminal)
+                break
+        if matched is None:
+            if rem:
+                yield _Lexeme("text", rem, bounds[j], pos)
+            yield _Lexeme("text", _DSML, pos, pos + 1, dsml_offset=0)
+            consumed_left = 0
+            continue
+        before, after, terminal = matched
+        lead = rem[: len(rem) - len(before)]
+        marker_start = _token_start(tokenizer, slices[j], bounds[j], before)
+        marker_end = _token_end(tokenizer, slices[j + 1], bounds[j + 1], after)
+        if lead:
+            yield _Lexeme("text", lead, bounds[j], marker_start)
+        yield _Lexeme(
+            terminal,
+            f"{before}{_DSML}{after}",
+            marker_start,
+            marker_end,
+            dsml_offset=len(before),
+        )
+        consumed_left = len(after)
+
+    tail = texts[-1][consumed_left:]
+    if tail:
+        yield _Lexeme("text", tail, bounds[-1], run_end)
+
+
+def _lex_response(
+    tokenizer,
+    ids: Sequence[int],
+    think_start_id: int,
+    think_end_id: int,
+    dsml_id: int,
+) -> Iterator[_Lexeme]:
+    atomic = {think_start_id: "think_start", think_end_id: "think_end"}
+    start = 0
+    for index, token_id in enumerate(ids):
+        terminal = atomic.get(token_id)
+        if terminal is None:
+            continue
+        yield from _lex_dsml_run(tokenizer, ids, start, index, dsml_id)
+        yield _Lexeme(terminal, _decode(tokenizer, [token_id]), index, index + 1)
+        start = index + 1
+    yield from _lex_dsml_run(tokenizer, ids, start, len(ids), dsml_id)
+
+
+def _scan_dsml_response(
+    tokenizer,
+    ids: list[int],
+    *,
+    thinking: bool,
+    think_start_id: int,
+    think_end_id: int,
+    dsml_id: int,
+) -> tuple[bool, str | None, str, list[_ToolBlock]]:
+    """Run DeepSeek-V4's channel grammar while guarding DSML tags on ``dsml_id``."""
+    state = "reasoning" if thinking else "content"
+    opened = thinking
+    reasoning: list[str] = []
+    content: list[str] = []
+    tools: list[_ToolBlock] = []
+    tool_text: list[str] = []
+    tool_dsml: set[int] = set()
+    tool_len = 0
+    tool_start = 0
+
+    def append_tool(lexeme: _Lexeme) -> None:
+        nonlocal tool_len
+        if lexeme.dsml_offset is not None:
+            tool_dsml.add(tool_len + lexeme.dsml_offset)
+        tool_text.append(lexeme.text)
+        tool_len += len(lexeme.text)
+
+    for lexeme in _lex_response(tokenizer, ids, think_start_id, think_end_id, dsml_id):
+        next_state = DEEPSEEK_V4_GRAMMAR.transitions.get((state, lexeme.terminal))
+        if next_state is None:
+            if state == "tool":
+                append_tool(lexeme)
+            elif state == "reasoning":
+                reasoning.append(lexeme.text)
+            elif state == "content":
+                content.append(lexeme.text)
+            continue
+        if state == "tool" and next_state != "tool":
+            closed = lexeme.terminal == "tool_end"
+            if closed:
+                append_tool(lexeme)
+            tools.append(
+                _ToolBlock(
+                    "".join(tool_text),
+                    (tool_start, lexeme.end if closed else lexeme.start),
+                    closed,
+                    frozenset(tool_dsml),
+                )
+            )
+        elif state != "tool" and next_state == "tool":
+            tool_start = lexeme.start
+            tool_text = []
+            tool_dsml = set()
+            tool_len = 0
+            append_tool(lexeme)
+        state = next_state
+        opened |= state == "reasoning"
+    if state == "tool":
+        tools.append(
+            _ToolBlock(
+                "".join(tool_text),
+                (tool_start, len(ids)),
+                False,
+                frozenset(tool_dsml),
+            )
+        )
+    return (
+        state == "reasoning",
+        "".join(reasoning) if opened else None,
+        "".join(content),
+        tools,
+    )
+
+
+def _read_call(block: _ToolBlock, declared: set[Any]) -> ParsedToolCall:
     """Read one ``invoke`` block whole, or report why it can't be read."""
     raw = block.text
     header = _HEADER.match(raw)
     name = header.group(1) if header else None
     end = f"</{_INVOKE}>"
-    body = raw[header.end() : len(raw) - len(end) if block.closed else len(raw)] if header else ""
+    body_start = header.end() if header else 0
+    body_end = len(raw) - len(end) if block.closed else len(raw)
+    body = raw[body_start:body_end] if header else ""
+    body_dsml = sorted(
+        offset - body_start for offset in block.dsml_offsets if body_start <= offset < body_end
+    )
     arguments: dict[str, Any] = {}
-    # A quote in a name, or a tag opener in a value, means that a lazy match ran past
+    # A quote in a name, or a control tag opener in a value, means that a match ran past
     # an unclosed or misspelled tag into the next one, so the call can't be read whole.
     malformed = header is None or '"' in (name or "")
     rest, cursor = [], 0
-    for match in _PARAMETER_BLOCK.finditer(body):
-        rest.append(body[cursor : match.start()])
-        cursor = match.end()
-        key, is_string, value = match.groups()
-        if not key or '"' in key or key in arguments or f"<{_DSML}" in value:
+    index = 0
+    while index < len(body_dsml):
+        pos = body_dsml[index]
+        open_start = pos - 1
+        if open_start < cursor or body[open_start:pos] != "<":
+            index += 1
+            continue
+        opened = _PARAM_OPEN.match(body, open_start)
+        if opened is None:
+            index += 1
+            continue
+        open_end = opened.end()
+        close_index = index + 1
+        while close_index < len(body_dsml):
+            close_pos = body_dsml[close_index]
+            if close_pos - 2 >= open_end and body.startswith(_PARAM_CLOSE, close_pos - 2):
+                break
+            close_index += 1
+        if close_index >= len(body_dsml):
+            break
+        close_start = body_dsml[close_index] - 2
+        close_end = close_start + len(_PARAM_CLOSE)
+        rest.append(body[cursor:open_start])
+        cursor = close_end
+        key, is_string = opened.groups()
+        value = body[open_end:close_start]
+        inner_opener = any(body[p - 1 : p] == "<" for p in body_dsml[index + 1 : close_index])
+        if not key or '"' in key or key in arguments or inner_opener:
             malformed = True
         elif is_string == "true":
             arguments[key] = value
@@ -576,6 +855,7 @@ def _read_call(block, declared: set[Any]) -> ParsedToolCall:
                 arguments[key] = json.loads(value)
             except json.JSONDecodeError:
                 arguments[key] = value
+        index = close_index + 1
     rest.append(body[cursor:])
     # The template writes the parameters one per line, so only newlines may remain.
     if "".join(rest).strip("\n"):
@@ -595,35 +875,139 @@ def _read_call(block, declared: set[Any]) -> ParsedToolCall:
     )
 
 
+class DeepSeekV41Renderer1214(DeepSeekV41Renderer):
+    """Renders DeepSeek-V4.1-Flash-1214 as ``encoding/encoding.py``'s ``tokenize_prompt`` does.
+
+    Template markers, expanded image tokens and the eight grounding markers in assistant
+    text keep their control token IDs. Any special-token spelling elsewhere, such as in
+    user text or tool results, tokenizes as ordinary text through a copy of the fast
+    tokenizer backend with ``added_tokens`` removed.
+    """
+
+    def __init__(self, tokenizer, config: DeepSeekV41RendererConfig):
+        super().__init__(tokenizer, "1214", config)
+        backend = getattr(tokenizer, "backend_tokenizer", None)
+        if backend is None:
+            raise TypeError("DeepSeek-V4.1-Flash-1214 requires a Hugging Face fast tokenizer")
+        data = json.loads(backend.to_str())
+        self._special_ids: dict[str, int] = {
+            token["content"]: token["id"] for token in data["added_tokens"]
+        }
+        # Clear batch settings on the private copy so literal encodes stay stateless and
+        # safe to share across RenderPool threads without touching the caller's backend.
+        data["added_tokens"] = []
+        data["padding"] = None
+        data["truncation"] = None
+        self._plain = type(backend).from_str(json.dumps(data, ensure_ascii=False))
+
+    def _tokens(self, writer: _Writer, messages, prefix: Sequence[int] = ()) -> RenderedTokens:
+        """Tokenize literal slices with ``added_tokens`` off and emit control tokens by ID."""
+        text, images, specials = writer.text_with_specials(self._image_count)
+        ids: list[int] = list(prefix)
+        offsets: list[tuple[int, int]] = []
+        cursor = 0
+        for start, end in specials:
+            if start > cursor:
+                encoded = self._plain.encode(text[cursor:start], add_special_tokens=False)
+                ids.extend(encoded.ids)
+                offsets.extend((cursor + s, cursor + e) for s, e in encoded.offsets)
+            token = text[start:end]
+            token_id = self._special_ids.get(token)
+            if token_id is None:
+                raise ValueError(f"tokenizer does not define control token {token!r}")
+            ids.append(token_id)
+            offsets.append((start, end))
+            cursor = end
+        if cursor < len(text):
+            encoded = self._plain.encode(text[cursor:], add_special_tokens=False)
+            ids.extend(encoded.ids)
+            offsets.extend((cursor + s, cursor + e) for s, e in encoded.offsets)
+        owners, sampled = writer.attribute(offsets)
+        return RenderedTokens(
+            token_ids=ids,
+            message_indices=[-1] * len(prefix) + owners,
+            sampled_mask=[False] * len(prefix) + sampled,
+            is_content=[],
+            message_roles=[message.get("role") or "" for message in messages],
+            message_tool_names=extract_message_tool_names(list(messages)),
+            multi_modal_data=_images(ids, self._image, images),
+        )
+
+
 class _Writer:
-    """Collects the rendered text with each character's owner and generated flag."""
+    """Collects the rendered text with each character's owner, generated flag and control spans."""
 
     def __init__(self) -> None:
-        self._spans: list[tuple[Piece, int, bool]] = []
+        self._spans: list[tuple[Piece, int, bool, Literal["text", "control", "assistant"]]] = []
         self._starts: list[int] = []
         self._owners: list[tuple[int, bool]] = []
 
     def write(self, text: str, owner: int, *, sampled: bool = False) -> None:
         if text:
-            self._spans.append((text, owner, sampled))
+            self._spans.append((text, owner, sampled, "text"))
 
-    def pieces(self, pieces: Sequence[Piece], owner: int, *, sampled: bool = False) -> None:
+    def control(self, token: str, owner: int, *, sampled: bool = False) -> None:
+        if token:
+            self._spans.append((token, owner, sampled, "control"))
+
+    def assistant_text(self, text: str, owner: int, *, sampled: bool = False) -> None:
+        if text:
+            self._spans.append((text, owner, sampled, "assistant"))
+
+    def pieces(
+        self,
+        pieces: Sequence[Piece],
+        owner: int,
+        *,
+        sampled: bool = False,
+        assistant: bool = False,
+    ) -> None:
+        kind: Literal["text", "assistant"] = "assistant" if assistant else "text"
         for piece in pieces:
             if not isinstance(piece, str) or piece:
-                self._spans.append((piece, owner, sampled))
+                self._spans.append((piece, owner, sampled, kind))
 
     def text(self, count) -> tuple[str, list[Mapping[str, Any]]]:
         """Return the text, with each image expanded to its tokens, and the images in order."""
-        parts, images, position = [], [], 0
-        for piece, owner, sampled in self._spans:
+        text, images, _ = self._build(count, collect_specials=False)
+        return text, images
+
+    def text_with_specials(
+        self, count
+    ) -> tuple[str, list[Mapping[str, Any]], list[tuple[int, int]]]:
+        """Return the text, the images in order, and the character spans of control tokens."""
+        return self._build(count, collect_specials=True)
+
+    def _build(
+        self, count, *, collect_specials: bool
+    ) -> tuple[str, list[Mapping[str, Any]], list[tuple[int, int]]]:
+        parts: list[str] = []
+        images: list[Mapping[str, Any]] = []
+        specials: list[tuple[int, int]] = []
+        position = 0
+        image_len = len(IMAGE)
+        for piece, owner, sampled, kind in self._spans:
             if not isinstance(piece, str):
                 images.append(piece)
-                piece = IMAGE * count(piece)
-            parts.append(piece)
+                n = count(piece)
+                piece_text = IMAGE * n
+                if collect_specials:
+                    for i in range(n):
+                        start = position + i * image_len
+                        specials.append((start, start + image_len))
+            else:
+                piece_text = piece
+                if collect_specials:
+                    if kind == "control":
+                        specials.append((position, position + len(piece_text)))
+                    elif kind == "assistant":
+                        for match in _GROUNDING_PATTERN.finditer(piece_text):
+                            specials.append((position + match.start(), position + match.end()))
+            parts.append(piece_text)
             self._starts.append(position)
             self._owners.append((owner, sampled))
-            position += len(piece)
-        return "".join(parts), images
+            position += len(piece_text)
+        return "".join(parts), images, specials
 
     def attribute(self, offsets) -> tuple[list[int], list[bool]]:
         """Give each token the owner and flag of the text where it starts."""
@@ -645,9 +1029,18 @@ def v41_1017(tokenizer, chat_template_kwargs):
     return _wrap(tokenizer, "1017", chat_template_kwargs)
 
 
+def v41_1214(tokenizer, chat_template_kwargs):
+    """Build the renderer for DeepSeek-V4.1-Flash-1214, which the cookbook selects for it."""
+    return _wrap(tokenizer, "1214", chat_template_kwargs)
+
+
 def _wrap(tokenizer, variant: Variant, chat_template_kwargs):
     from loops_cookbook.llm.prime import PrimeRenderer
 
     config = DeepSeekV41RendererConfig(**dict(chat_template_kwargs))
-    built = DeepSeekV41Renderer(tokenizer, variant, config)
+    built = (
+        DeepSeekV41Renderer1214(tokenizer, config)
+        if variant == "1214"
+        else DeepSeekV41Renderer(tokenizer, variant, config)
+    )
     return PrimeRenderer(built, prepare_extension=built.prepare_extension)

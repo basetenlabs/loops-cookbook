@@ -307,3 +307,14 @@ async def test_check_served_model_passes_use_case_query_parameter(loops, use_cas
     [request] = loops.requests
     assert (request.method, str(request.url)) == ("GET", f"{CAPABILITIES_URL}?use_case={use_case}")
     assert request.headers["Authorization"] == "Api-Key key"
+
+
+async def test_check_served_model_skips_when_internal_backend_version_is_set(loops, monkeypatch):
+    monkeypatch.setenv("INTERNAL_LOOPS_BACKEND_VERSION", "f85bad42")
+
+    line = await check_served_model(ModelSettings(lora_rank=32, base_model="acme/Unlisted"))
+
+    assert (
+        line == "Loops model: acme/Unlisted not checked (INTERNAL_LOOPS_BACKEND_VERSION=f85bad42)"
+    )
+    assert loops.requests == []
