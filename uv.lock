@@ -1,14 +1,14 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
     "python_full_version >= '3.14' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-    "python_full_version < '3.14' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version >= '3.14' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-    "python_full_version < '3.14' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version >= '3.14' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
+    "python_full_version < '3.14' and platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
+    "python_full_version < '3.14' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
+    "python_full_version < '3.14' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version < '3.14' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
 ]
 supported-markers = [
@@ -263,7 +263,7 @@ wheels = [
 
 [[package]]
 name = "baseten-loops"
-version = "0.39.2.dev1"
+version = "0.39.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "baseten" },
@@ -280,9 +280,9 @@ dependencies = [
     { name = "transformers" },
     { name = "wandb" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5e/9d/addeddc2a4da083963ea81c7250c9467e84317cf1f5e6f6d370f865acdfe/baseten_loops-0.39.2.dev1.tar.gz", hash = "sha256:0c305f50123ec145cea0970aecbdf6bcd0cdb561882e6db4dcd8bc6e6fbbb75a", size = 438551, upload-time = "2026-12-12T09:53:20.688Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/df/77/a43bb2454efe99eae240bc42334232eaf17a637e5e5fd2c5775d9eef86f4/baseten_loops-0.39.2.tar.gz", hash = "sha256:7bc5bf0a6cecc19df06e5393ee5ac9f668a9a94e47b49f77eb888359d4b0e2c2", size = 441114, upload-time = "2026-12-15T05:59:45.065Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/9d/950d0fce2fa1f61d578de69379741ff8520e084cdffe96fef95a4a17acd1/baseten_loops-0.39.2.dev1-py3-none-any.whl", hash = "sha256:149690fed7d6456a53586b064a9c707f005eb692e09e2a6b36651e633ff5cfab", size = 136794, upload-time = "2026-12-12T09:53:19.196Z" },
+    { url = "https://files.pythonhosted.org/packages/98/45/595b65891a0c83f92eb7c87e39c09fcf8526593b5e0adf5de905869a585e/baseten_loops-0.39.2-py3-none-any.whl", hash = "sha256:57ad1acd1dd49e772254ecf14041fd83ec86553039521956dcc47ea0aafaa170", size = 137578, upload-time = "2026-12-15T05:59:43.81Z" },
 ]
 
 [package.optional-dependencies]
@@ -362,9 +362,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.4" },
-    { name = "baseten-loops", specifier = ">=0.39.2.dev1,<0.40" },
-    { name = "baseten-loops", extras = ["torch"], marker = "extra == 'custom-loss'", specifier = ">=0.39.2.dev1,<0.40" },
-    { name = "baseten-loops-wire-types", specifier = ">=0.1.3,<0.2" },
+    { name = "baseten-loops", specifier = ">=0.39.2,<0.40" },
+    { name = "baseten-loops", extras = ["torch"], marker = "extra == 'custom-loss'", specifier = ">=0.39.2,<0.40" },
+    { name = "baseten-loops-wire-types", specifier = ">=0.1.5,<0.2" },
     { name = "blaxel", marker = "extra == 'blaxel'", specifier = ">=0.4.20,<0.5" },
     { name = "blaxel", marker = "extra == 'harbor-blaxel'", specifier = ">=0.4.20,<0.5" },
     { name = "daytona", marker = "extra == 'daytona'", specifier = ">=0.220.0,<0.227" },
@@ -408,17 +408,17 @@ dev = [
 
 [[package]]
 name = "baseten-loops-wire-types"
-version = "0.1.3"
+version = "0.1.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d0/6e/319083b12918d7fdb3285813f6d2275e1a94e98309317aa42f2da7c6494e/baseten_loops_wire_types-0.1.3-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:17ac069e34835fcf687fff095ab6428ebab143072146dfe134b988514d697b1e", size = 533828, upload-time = "2026-12-08T22:31:44.989Z" },
-    { url = "https://files.pythonhosted.org/packages/e9/d5/6ba4857e0d30b12395c7fd76d902fdd88a61131e70f5960d654cc36b0730/baseten_loops_wire_types-0.1.3-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:88c70a038a6fdf21d84a62b70662024cc289ed38fbb8c73476a4651f0c241be4", size = 554322, upload-time = "2026-12-08T22:31:46.199Z" },
-    { url = "https://files.pythonhosted.org/packages/4e/28/8bdc2aa424f8bd0ca5cba9de75440442fe04475a59fdc4bf77be373d2d91/baseten_loops_wire_types-0.1.3-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:516b6fb3fcb34866e85b2baffe094a3f172bc015a5d3fac0f079c5f1d2cb25dd", size = 593581, upload-time = "2026-12-08T22:31:47.525Z" },
-    { url = "https://files.pythonhosted.org/packages/b1/b6/d314cc358cddf9cbac529bba72e30fdb53566a57755fa154aa3b9cf69390/baseten_loops_wire_types-0.1.3-cp311-abi3-win_amd64.whl", hash = "sha256:6ed98f5a541807d41e80a23b8f6db6df18e5ba5557cac9958deac85dff98e0b7", size = 505222, upload-time = "2026-12-08T22:31:48.787Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/a9/9f4de85e174408b6526f210482a49346c252acea1952fb39b8d8dfa2c0f9/baseten_loops_wire_types-0.1.5-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:b5b4a9a30d76d02104c2d06faebacc83aae212e47e5d5ec64ebe6d9a6d949f56", size = 535880, upload-time = "2026-12-12T20:53:17.296Z" },
+    { url = "https://files.pythonhosted.org/packages/01/61/17e102ac46f1b73cc4a621ac440208f62d0b3199a8a15f01680e53d07e7c/baseten_loops_wire_types-0.1.5-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:4d50855bed3489c91ee6807b8a3459e97f96fc16406de9839863f7219fe2f253", size = 556260, upload-time = "2026-12-12T20:53:18.615Z" },
+    { url = "https://files.pythonhosted.org/packages/93/3a/7127e01917d069cf9219915264106df35bd70fa7111b72c1dad79672ad8b/baseten_loops_wire_types-0.1.5-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:f260325a9cd5c72641ee56e541df0bcdaf844fbb649b4aec85b0c44294d331d2", size = 594819, upload-time = "2026-12-12T20:53:19.858Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/65/a97ea656658339cddbbf24a9331c542dfddec3199d7b99285775939d4883/baseten_loops_wire_types-0.1.5-cp311-abi3-win_amd64.whl", hash = "sha256:613d8867731febfa14305069a96b448c4515ba7bf00621abfb99762537e32b1c", size = 507206, upload-time = "2026-12-12T20:53:21.506Z" },
 ]
 
 [[package]]
@@ -3003,8 +3003,8 @@ version = "2.14.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
     "python_full_version >= '3.14' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
+    "python_full_version < '3.14' and platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
     "python_full_version < '3.14' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
 ]
 dependencies = [
@@ -3033,8 +3033,8 @@ version = "2.14.0+cpu"
 source = { registry = "https://download.pytorch.org/whl/cpu" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-    "python_full_version < '3.14' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version >= '3.14' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
+    "python_full_version < '3.14' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version < '3.14' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
 ]
 dependencies = [
@@ -3067,8 +3067,8 @@ version = "0.29.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
     "python_full_version >= '3.14' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
+    "python_full_version < '3.14' and platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
     "python_full_version < '3.14' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
 ]
 dependencies = [
@@ -3093,8 +3093,8 @@ version = "0.29.0+cpu"
 source = { registry = "https://download.pytorch.org/whl/cpu" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-    "python_full_version < '3.14' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version >= '3.14' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
+    "python_full_version < '3.14' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version < '3.14' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
 ]
 dependencies = [
