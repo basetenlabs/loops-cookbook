@@ -5,11 +5,12 @@ name: pr-labels
 # old type labels go. Area labels are set by hand and left alone. A PR in a stack
 # targets the branch below it, so this runs on PRs into any branch.
 #
-# pull_request_target gives the token write access on PRs from forks too. The job
-# never checks out or runs the PR's code, and reads the title only through an
-# environment variable.
+# GitHub blocks pull_request_target on public repositories, so this runs on
+# pull_request. That event gives a PR from a fork a read-only token, which can't add
+# labels. The job skips those PRs, and a maintainer labels them by hand. The job reads
+# the title through an environment variable, so a title can't inject shell commands.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened]
 
 permissions:
@@ -17,6 +18,7 @@ permissions:
 
 jobs:
   pr-labels:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - env:
