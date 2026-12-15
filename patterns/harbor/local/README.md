@@ -1,93 +1,63 @@
-# Train a local Harbor agent with Chat Completions
+# Harbor, local
 
-Use this pattern when your Harbor agent runs as a separate program, such as a
-command-line tool or a binary. The program runs on the training machine and sends
-OpenAI Chat Completions requests to the cookbook's gateway. The gateway calls the
-current Loops sampler and records the exact token IDs and log probabilities for
-reinforcement learning (RL). See the [model access reference](../../../docs/reference/model-access.md#over-http).
+In this pattern, the agent is its own program. `LocalAgent` is the agent entry in the
+Harbor job. For each trial, which is Harbor's word for one attempt at a task,
+`LocalAgent` starts the program on the training machine. The program gets these
+environment variables:
 
-Harbor starts one trial for each attempt at a task. `LocalAgent` starts the program
-for that trial. The program uses the Blaxel API to act inside the trial's sandbox.
-Harbor manages the sandbox lifecycle.
+- `OPENAI_BASE_URL` gives the run's Chat Completions gateway URL, including `/v1`.
+- `OPENAI_API_KEY` gives the gateway key for this trial.
+- `OPENAI_MODEL` is the model name that the program must send.
+- `AGENT_INSTRUCTION` holds the task.
+- The trial sandbox's usage environment holds the variables that the program's tools
+  need to act in the sandbox through the provider's API.
 
-## Run the example on Blaxel
+The program never creates or deletes the sandbox.
 
-Use a Baseten workspace with Loops enabled and a Blaxel workspace. Set
-`BASETEN_API_KEY`, `BL_WORKSPACE`, and `BL_API_KEY` in `.env` at the repository root.
+Use this pattern when you have Harbor tasks and an agent that runs as its own program,
+such as a binary, a CLI, code in another language, or code you can't import or edit.
 
-Run these commands from the repository root.
+To reuse an OpenAI Chat Completions eval harness, set `agents[].kwargs.command`
+in [job_blaxel.yaml](job_blaxel.yaml) to its launch command. Pass
+`OPENAI_BASE_URL`, `OPENAI_API_KEY`, and `OPENAI_MODEL` to the harness as its
+base URL, API key, and model name. If the harness reads the URL and key from
+the environment, set only its model name. See the
+[Chat Completions gateway reference](../../../docs/reference/model-access.md#over-http).
+
+## Run it
+
+This pattern runs on Blaxel. `LocalAgent` needs the trial sandbox's usage environment,
+which Harbor's Docker environment doesn't provide. The cookbook's Daytona environment
+provides one too, but the example program reaches its sandbox only through the Blaxel
+SDK.
+
+Install the extra with `uv sync --extra harbor-blaxel`. Then run these commands from
+the repository root, with `BASETEN_API_KEY`, `BL_WORKSPACE` and `BL_API_KEY` set in
+`.env`:
 
 ```sh
-uv sync --extra harbor-blaxel
 uv run loops check patterns/harbor/local/train_blaxel.toml
-uv run loops run patterns/harbor/local/train_blaxel.toml
+uv run loops run   patterns/harbor/local/train_blaxel.toml
 ```
 
-`loops check` validates the config without starting resources. `loops run` starts
-a dedicated trainer and sampler for Qwen3.5-4B and starts Blaxel sandboxes.
-The example asks the model to solve the [hill_climb task](../../../tasks/hill_climb/).
-The program writes the reply to `/app/answer.txt` in the sandbox. Harbor uses the
-task's verifier to score that file.
+`loops check` launches nothing. `loops run` provisions a dedicated trainer and sampler
+for Qwen3.5-4B, which bill until you deactivate the run, and it starts Blaxel
+sandboxes. When the command exits, it leaves the Loops run up, and it logs the run ID
+and the `loops deactivate` command that ends the run.
 
-Use the `loops deactivate` command in the run log when you finish. The dedicated
-trainer and sampler continue to bill until you deactivate the run.
+## How it works
 
-## Connect your agent
+The pattern has these files:
 
-Set `agents[].kwargs.command` in [job_blaxel.yaml](job_blaxel.yaml) to the command
-that starts your program. List the executable and each argument as separate items.
-Paths that start with `./` or `../` resolve relative to [local_agent.py](local_agent.py).
+- `local_agent.py` holds `LocalAgent`, which starts the program. The job sets the
+  program's command in `agents[].kwargs.command`.
+- `agent_program.py` is the program. It sends one Chat Completions request over HTTP.
+  One tool call then writes the answer into the Blaxel sandbox. It uses only the
+  standard library, apart from the Blaxel SDK.
+- `job_blaxel.yaml` and `train_blaxel.toml` are the Harbor job and the training config.
+  They run the shared [hill_climb](../../../tasks/hill_climb/) task.
 
-For each trial, `LocalAgent` sets these variables in the program's environment.
-
-- `OPENAI_BASE_URL` gives the gateway's base URL, which already ends in `/v1`.
-- `OPENAI_API_KEY` gives the key for this attempt. The gateway uses it to link model
-  calls to the attempt.
-- `OPENAI_MODEL` gives the model name to send with each request.
-- `AGENT_INSTRUCTION` gives the task text.
-- `BLAXEL_SANDBOX_NAME`, `BL_REGION`, and Blaxel credentials give the program access to the sandbox.
-
-Use the supplied URL, key, and model name with any client that supports the OpenAI
-Chat Completions API. For example, install `openai` in your agent's Python
-environment. Set the command to use that environment's Python executable. Use
-this function to request a reply.
-
-```python
-import os
-
-from openai import OpenAI
-
-
-def ask(instruction: str) -> str:
-    with OpenAI(
-        base_url=os.environ["OPENAI_BASE_URL"],
-        api_key=os.environ["OPENAI_API_KEY"],
-        timeout=120,
-        max_retries=0,
-    ) as client:
-        completion = client.chat.completions.create(
-            model=os.environ["OPENAI_MODEL"],
-            messages=[{"role": "user", "content": instruction}],
-        )
-    return (completion.choices[0].message.content or "").strip()
-```
-
-Pass `os.environ["AGENT_INSTRUCTION"]` to `ask`. The bundled
-[agent_program.py](agent_program.py) sends the same request over HTTP with Python's
-standard library.
-
-For a multi-turn agent, send the message history on each request. Send a stable
-`X-Loops-Conversation-Id` header for the requests in one conversation. The gateway
-can then extend the exact sampled token sequence when you send its assistant
-messages back. See [requests and conversations](../../../docs/reference/model-access.md#requests-and-conversations).
-
-## Sandbox access and trial logs
-
-`LocalAgent` requires a Harbor environment that supplies `usage_environment()`.
-The cookbook's Blaxel and Daytona environments supply it. Use Blaxel with the
-bundled program because the program writes to the sandbox through the Blaxel SDK.
-
-Check `process.log` in the trial's agent logs for the end of the program's standard
-output and standard error. `LocalAgent` records the exit status or signal as
-`agent_exit` in the trial's metadata. See the [Harbor reference](../../../docs/reference/harbor.md)
-for how Harbor handles failed trials.
+`LocalAgent` records how the program exited as `agent_exit` in the trial's metadata.
+When the program exits with a nonzero status or on a signal, `LocalAgent` raises
+Harbor's `NonZeroAgentExitCodeError`. Harbor then handles the trial as it handles any
+failed agent. See [harbor.md](../../../docs/reference/harbor.md) for what that means.
