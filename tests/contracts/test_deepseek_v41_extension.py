@@ -86,6 +86,24 @@ HISTORIES = [
         {"role": "user", "content": "q"},
         {"role": "assistant", "content": "x", "reasoning_content": "r"},
     ],
+    [
+        {"role": "user", "content": "hi"},
+        {
+            "role": "assistant",
+            "content": "ok",
+            "reasoning_content": "think1",
+            "tool_calls": [call("a", "bash", {"cmd": "x"})],
+        },
+        {"role": "tool", "tool_call_id": "a", "content": "res"},
+        {"role": "user", "content": []},
+        {"role": "assistant", "content": "done", "reasoning_content": "think2"},
+    ],
+    [
+        {"role": "user", "content": "hi"},
+        {"role": "user", "content": []},
+        {"role": "assistant", "content": "x"},
+        {"role": "user", "content": []},
+    ],
 ]
 OPTIONS = [
     {},

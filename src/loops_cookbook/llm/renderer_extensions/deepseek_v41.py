@@ -262,6 +262,9 @@ def _merge(messages: Sequence[Mapping[str, Any]]) -> list[_Turn]:
             else:
                 block = _Block(_pieces(content or "", images=True), index)
             if turns and turns[-1].role == "user":
+                if role == "user" and content == []:
+                    # The template merges a user message with no parts as no block at all.
+                    continue
                 turns[-1].blocks.append(block)
             else:
                 turns.append(_Turn("user", index, [block], {}))
