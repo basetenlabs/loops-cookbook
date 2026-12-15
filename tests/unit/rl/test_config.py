@@ -495,10 +495,10 @@ def test_score_centering_takes_one_capture_mode_within_the_samplers_bounds(captu
         ({"training.score_centering": {"capture_top_k": 0}}, "greater than or equal to 1"),
         ({"training.score_centering": {"capture_top_k": 257}}, "less than or equal to 256"),
         ({"training.score_centering": {"draws": 8}}, "Extra inputs"),
-        ({"loss_fn": "cispo"}, 'only when loss_fn = "score_centered_reinforce"'),
+        ({"loss_fn": "cispo"}, "only when loss_fn is a score_centered loss"),
         (
             {"loss_fn": "custom", "custom_loss": {"factory": "m:f"}},
-            'only when loss_fn = "score_centered_reinforce"',
+            "only when loss_fn is a score_centered loss",
         ),
         ({"loss_aggregation": "token_mean"}, 'only loss_aggregation = "sum"'),
         ({"loss_aggregation": "task_mean"}, 'only loss_aggregation = "sum"'),
@@ -513,6 +513,15 @@ def test_score_centering_takes_one_capture_mode_within_the_samplers_bounds(captu
         ({"loss_fn_config": {"skip_token_normalization": 0.0}}, "Extra inputs"),
         ({"loss_fn_config": {"clip_high_threshold": 1.2}}, "Extra inputs"),
         ({"has_images": True}, "cannot record image prompts"),
+        (
+            {
+                "loss_fn": "score_centered_gspo",
+                "loss_fn_config": {"longest_response_tokens": 512},
+                "training.score_centering": {"samples": 8},
+            },
+            "needs \\[training.score_centering\\] capture_top_k",
+        ),
+        ({"loss_fn": "score_centered_gspo"}, "longest_response_tokens: Field required"),
     ],
 )
 def test_score_centering_is_refused_where_the_trainer_would_refuse_it(overrides, error):
