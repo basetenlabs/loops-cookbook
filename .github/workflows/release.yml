@@ -24,8 +24,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Runs beside build. pypi waits for both, so a failure on either end of the ranges
-  # still stops the upload.
+  # Runs beside build and test. pypi waits for all three, so a failure on either end
+  # of the ranges still stops the upload.
   dependency-ranges:
     uses: ./.github/workflows/dependency-ranges.yml
     with:
@@ -79,15 +79,13 @@ jobs:
           PREVIOUS=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "$TAG" | sort -V | tail -1 || true)
           echo "previous=$PREVIOUS" >> "$GITHUB_OUTPUT"
 
+      # The build job installs no project dependencies and runs no tests: those run
+      # in the test job, so nothing but uv and the pinned build backends runs where
+      # dist/ is made.
       - uses: chainguard-actions/astral-sh-setup-uv@ea3c922ff6ab7051ba1a202db24215b7536b429e # v7.6.0
         with:
-          version: "0.13.14" # a known uv, not the newest release
+          version-file: .github/uv-version.txt # a known uv, not the newest release
           enable-cache: false # a release build never restores a cache
-
-      - run: uv sync --locked --extra harbor-blaxel --extra harbor-daytona --extra wandb
-      - run: uv run --locked ruff check src tests patterns examples tasks scripts
-      - run: uv run --locked pyright
-      - run: uv run --locked pytest -q
 
       # PyPI shows the README without the repository around it, so pyproject.toml turns
       # its relative links into links to main. Point them at the tag instead, so they
@@ -121,18 +119,18 @@ jobs:
       - name: Built version must match the tag
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+        # A tag is vX.Y.Z or vX.Y.Z-alpha.N (the tag step allows no other), which
+        # builds X.Y.Z or X.Y.ZaN. Plain shell, so this job installs nothing to check it.
         run: |
-          # packaging comes from the locked environment synced above, not a fresh
-          # download into the job that builds dist/.
-          uv run --no-sync python - "$TAG" <<'PY'
-          import pathlib, sys
-          from packaging.version import Version
-          tag = sys.argv[1]
-          for wheel in pathlib.Path("dist").glob("*.whl"):
-              built = wheel.name.split("-")[1]
-              if Version(built) != Version(tag[1:]):
-                  sys.exit(f"::error::{wheel.name} built version {built}, not the tag {tag}")
-          PY
+          expected="${TAG#v}"
+          expected="${expected/-alpha./a}"
+          for wheel in dist/*.whl; do
+            built="$(basename "$wheel" | cut -d- -f2)"
+            if [[ "$built" != "$expected" ]]; then
+              echo "::error::$(basename "$wheel") built version $built, not $expected from the tag $TAG"
+              exit 1
+            fi
+          done
 
       - uses: chainguard-actions/actions-upload-artifact@c91615377dcc230c6b156542d25044f9b8d80dd8 # v7.0.2
         with:
@@ -145,11 +143,30 @@ jobs:
           path: tested/
           if-no-files-found: error
 
+  # The checks the release must pass, in a job of their own: they install and run
+  # the project's dependencies, which the build job must not.
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: chainguard-actions/astral-sh-setup-uv@ea3c922ff6ab7051ba1a202db24215b7536b429e # v7.6.0
+        with:
+          version-file: .github/uv-version.txt # a known uv, not the newest release
+          enable-cache: false # a release never restores a cache
+      - run: uv sync --locked --extra harbor-blaxel --extra harbor-daytona --extra wandb
+      - run: uv run --locked ruff check src tests patterns examples tasks scripts
+      - run: uv run --locked pyright
+      - run: uv run --locked pytest -q
+
   pypi:
     # Before the tag is pushed: a failed upload leaves no tag to clean up. A rerun
     # after a later job fails skips the files PyPI already has.
     # The pypi environment needs a reviewer's approval.
-    needs: [build, dependency-ranges]
+    needs: [build, test, dependency-ranges]
     runs-on: ubuntu-latest
     environment:
       name: pypi

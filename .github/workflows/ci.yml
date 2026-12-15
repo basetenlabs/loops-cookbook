@@ -20,7 +20,7 @@ jobs:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
       - uses: chainguard-actions/astral-sh-setup-uv@ea3c922ff6ab7051ba1a202db24215b7536b429e # v7.6.0
         with:
-          version: "0.13.14" # a known uv, not the newest release
+          version-file: .github/uv-version.txt # a known uv, not the newest release
           enable-cache: true
       - run: uv sync --locked --extra harbor-blaxel --extra harbor-daytona --extra wandb
       - run: uv run python scripts/generate_openai_models.py --check
@@ -39,7 +39,7 @@ jobs:
           fetch-depth: 0  # hatch-vcs reads the version from the tags
       - uses: chainguard-actions/astral-sh-setup-uv@ea3c922ff6ab7051ba1a202db24215b7536b429e # v7.6.0
         with:
-          version: "0.13.14" # a known uv, not the newest release
+          version-file: .github/uv-version.txt # a known uv, not the newest release
           enable-cache: true
       - run: uv build --build-constraint build-constraints.txt --require-hashes
       - run: uv tool run twine check --strict dist/*
@@ -59,7 +59,7 @@ jobs:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
       - uses: chainguard-actions/astral-sh-setup-uv@ea3c922ff6ab7051ba1a202db24215b7536b429e # v7.6.0
         with:
-          version: "0.13.14" # a known uv, not the newest release
+          version-file: .github/uv-version.txt # a known uv, not the newest release
           enable-cache: true
       # custom-loss brings torch, which the custom loss and aggregation tests need.
       - run: uv sync --locked --extra blaxel --extra daytona --extra custom-loss
@@ -74,7 +74,7 @@ jobs:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
       - uses: chainguard-actions/astral-sh-setup-uv@ea3c922ff6ab7051ba1a202db24215b7536b429e # v7.6.0
         with:
-          version: "0.13.14" # a known uv, not the newest release
+          version-file: .github/uv-version.txt # a known uv, not the newest release
           enable-cache: true
       - uses: chainguard-actions/actions-cache@46c2783c2418d3de33490be27a0d86c6268bc4fd # v6.1.0
         with:
