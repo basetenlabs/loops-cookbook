@@ -11,12 +11,13 @@ from unittest.mock import AsyncMock
 
 import httpx2 as httpx
 import pytest
-from baseten.loops import WeightsAuth
+from baseten.loops import ServiceClient, WeightsAuth
 from baseten.loops.models import Datum, ModelInput, TensorData
 from support.builders import make_config, make_rollout, make_sample
-from support.fakes import FakeClient, Future
+from support.fakes import FakeClient, Future, names_the_cookbook
 from support.rl_sft import LoopsClient, sft_config
 
+from loops_cookbook import CLIENT_INFO, DISTRIBUTION, __version__
 from loops_cookbook.rl import trainer as rl
 from loops_cookbook.rl.grpo import build_rows
 from loops_cookbook.sft import trainer as sft
@@ -132,7 +133,7 @@ async def test_compute_and_seed_settings_reach_provisioning(
 ):
     """Unset settings leave the Loops defaults; only RL asks for a sampler."""
     await recipe.trainer(**sections).start()
-    assert loops_service.opened == [opened]
+    assert loops_service.opened == [{**opened, "client_info": CLIENT_INFO}]
     [call] = loops_service.provisioned
     assert {key: call[key] for key in provisioned} == provisioned
     assert call["with_sampler"] == (recipe.name == "rl")
@@ -681,6 +682,34 @@ async def test_a_live_serverless_run_has_not_ended(loops_api):
     api.deployment_id = None
     assert await t.run_ended() is None
     assert [request.url.path for request in api.requests] == ["/v1/loops/runs/4w50xmq"]
+
+
+@pytest.mark.parametrize(
+    "version",
+    [__version__, "0+unknown", "10.10.10rc10.post10.dev1000+g1234567890ab.d20261231"],
+    ids=["installed", "uninstalled source tree", "longest hatch-vcs version"],
+)
+def test_loops_accepts_the_cookbooks_client_info(version, loops_capabilities):
+    """``ServiceClient`` rejects a malformed ``client_info``, so a version it refuses
+    would stop every run."""
+    loops_capabilities.models = []
+    ServiceClient(api_key="secret", client_info=f"{DISTRIBUTION}/{version}")
+
+
+async def test_a_connected_runs_requests_name_the_cookbook_in_their_user_agent(
+    loops_api, monkeypatch
+):
+    """``connect`` is how every run and resume reaches Loops, and the trainer's own
+    record reads reuse the client's headers."""
+    monkeypatch.setenv("BASETEN_API_KEY", "secret")
+    monkeypatch.setenv("LOOPS_BASE_URL", "https://api.example")
+    t, api = loops_api
+    t._service = None
+    t.connect()
+
+    assert await t.run_ended() is None
+    assert api.requests
+    assert all(names_the_cookbook(request) for request in api.requests)
 
 
 async def test_a_status_loops_cannot_give_raises(loops_api):
