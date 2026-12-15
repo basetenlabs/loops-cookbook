@@ -6,6 +6,7 @@ import json
 
 import httpx2 as httpx
 import pytest
+from support.fakes import names_the_cookbook
 
 from loops_cookbook import command
 from loops_cookbook.cli import TERMINATED_EXIT_CODE, Terminated
@@ -57,6 +58,13 @@ def test_a_run_id_is_deactivated(loops, capsys):
     )
     assert request.headers["Authorization"] == "Api-Key key"
     assert "Deactivated Loops run abc123" in capsys.readouterr().out
+
+
+def test_a_deactivation_names_the_cookbook_in_its_user_agent(loops):
+    assert command.main(["deactivate", "abc123"]) == 0
+
+    [request] = loops.requests
+    assert names_the_cookbook(request)
 
 
 def test_a_run_directory_names_its_run(loops, tmp_path):

@@ -14,9 +14,15 @@ Subpackages:
 
 from importlib.metadata import PackageNotFoundError, version
 
+DISTRIBUTION = "baseten-loops-cookbook"
+
 try:
-    __version__ = version("baseten-loops-cookbook")
+    __version__ = version(DISTRIBUTION)
 except (
     PackageNotFoundError
 ):  # The package was imported from a source tree that was never installed.
     __version__ = "0+unknown"
+
+
+# Names the cookbook in the User-Agent of every Loops request.
+CLIENT_INFO = f"{DISTRIBUTION}/{__version__}"

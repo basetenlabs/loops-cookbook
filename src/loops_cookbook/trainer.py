@@ -35,6 +35,7 @@ from baseten.loops.sampling_client import SamplingClient
 from baseten.loops.training_client import TrainingClient
 from pydantic import ValidationError
 
+from loops_cookbook import CLIENT_INFO
 from loops_cookbook.cancellation import outlast
 from loops_cookbook.run_record import warn_still_up
 from loops_cookbook.settings import ComputeSettings, ModelSettings, OutputSettings
@@ -165,7 +166,7 @@ async def check_served_model(
             # This opens the session with a blocking request on the loop, as
             # provisioning does. It is outside the timeout, which covers only the
             # capabilities request.
-            service = ServiceClient()
+            service = ServiceClient(client_info=CLIENT_INFO)
         capabilities = await asyncio.wait_for(
             _fetch_capabilities(service, use_case), _CAPABILITIES_TIMEOUT
         )
@@ -280,7 +281,7 @@ async def deactivate_run(run_id: str) -> None:
     """
     if not os.environ.get("BASETEN_API_KEY"):
         raise CredentialsError("BASETEN_API_KEY is not set. Put it in .env or the environment")
-    await _deactivate_with(await asyncio.to_thread(ServiceClient), run_id)
+    await _deactivate_with(await asyncio.to_thread(ServiceClient, client_info=CLIENT_INFO), run_id)
 
 
 async def _deactivate_with(service: ServiceClient, run_id: str) -> None:
@@ -459,6 +460,7 @@ class LoopsTrainer:
             self._service = ServiceClient(
                 reuse_from_run_id=self._compute.reuse_from_run_id,
                 availability_model="spot" if self._compute.spot_job else "standard",
+                client_info=CLIENT_INFO,
             )
         except httpx.HTTPStatusError as error:
             if error.response.status_code in (401, 403):
