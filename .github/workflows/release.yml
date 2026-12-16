@@ -102,10 +102,11 @@ jobs:
             exit 1
           fi
           echo "SETUPTOOLS_SCM_PRETEND_VERSION=${TAG#v}" >> "$GITHUB_ENV"
-      # Hatchling, its plugins and their dependencies come from build-constraints.txt,
-      # pinned by hash, not the newest releases on PyPI. Regenerate it with the command
-      # at its top after changing build-requirements.in.
-      - run: uv build --build-constraint build-constraints.txt --require-hashes
+      # Hatchling, its plugins and their dependencies come from
+      # .github/build/build-constraints.txt, pinned by hash, not the newest
+      # releases on PyPI. Regenerate it with the command at its top after
+      # changing .github/build/build-requirements.in.
+      - run: uv build --build-constraint .github/build/build-constraints.txt --require-hashes
 
       # The release states the versions it was tested with. This is the lock; the two
       # ends of the ranges come from dependency-ranges.

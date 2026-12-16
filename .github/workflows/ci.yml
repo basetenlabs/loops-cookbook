@@ -41,7 +41,7 @@ jobs:
         with:
           version-file: .github/uv-version.txt # a known uv, not the newest release
           enable-cache: true
-      - run: uv build --build-constraint build-constraints.txt --require-hashes
+      - run: uv build --build-constraint .github/build/build-constraints.txt --require-hashes
       - run: uv tool run twine check --strict dist/*
       # An install, not a clone, runs a bundled example by its repository path; the
       # pattern reads ../../../tasks, so the tree must keep its layout.
