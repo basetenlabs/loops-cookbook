@@ -16,6 +16,7 @@ except ModuleNotFoundError as error:
     ) from error
 
 from loops_cookbook.harbor.agent import LoopsAgent
+from loops_cookbook.harbor.errors import SandboxLost
 from loops_cookbook.harbor.runtime import create_runtime
 
-__all__ = ["LoopsAgent", "create_runtime"]
+__all__ = ["LoopsAgent", "SandboxLost", "create_runtime"]

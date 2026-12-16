@@ -16,7 +16,7 @@ import yaml
 from support.builders import services_for
 from terminal_agent import TerminalAgent
 
-from loops_cookbook.resources import SandboxGone
+from loops_cookbook.harbor import SandboxLost
 
 JOB = Path(__file__).resolve().parents[2] / "examples" / "terminal_bench" / "harbor.yaml"
 OPTIONS = yaml.safe_load(JOB.read_text())["agents"][0]["kwargs"]
@@ -145,7 +145,7 @@ async def test_a_tool_error_is_capped_like_any_other_tool_output(terminal):
 async def test_lost_sandbox_cancels_and_awaits_other_commands(terminal):
     started = asyncio.Event()
     cleaned_up = asyncio.Event()
-    lost = SandboxGone("test")
+    lost = SandboxLost("test")
 
     async def execute(command, **kwargs):
         if command == "lost":
@@ -160,7 +160,7 @@ async def test_lost_sandbox_cancels_and_awaits_other_commands(terminal):
             raise
 
     calls = [NS(name="bash", arguments={"command": cmd}, id=cmd) for cmd in ("lost", "blocked")]
-    with pytest.raises(SandboxGone) as exc:
+    with pytest.raises(SandboxLost) as exc:
         await terminal([_reply(tool_calls=calls)], NS(exec=execute))
     assert exc.value is lost
     assert cleaned_up.is_set()

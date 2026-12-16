@@ -59,8 +59,7 @@ LINEAGE = [
         f"{HARBOR_DIRECT}/train_blaxel.toml",
         {
             "providers.blaxel": BLAXEL,
-            # A cloud sandbox can fail: its rollout gets fresh attempts and its group still trains.
-            "rollout.max_rollout_retries": 2,
+            # A cloud sandbox can fail: its group still trains.
             "training.max_group_losses": 1,
             "rollout_runtime.files.job": job(f"{HARBOR_DIRECT}/job_blaxel.yaml"),
         },
@@ -89,7 +88,6 @@ LINEAGE = [
             "rollout.grading.timeout_seconds": 30.0,
             "rollout.max_concurrent_rollouts": 8,
             "rollout.max_concurrent_verifiers": 8,
-            "rollout.max_rollout_retries": 2,
         },
         id="custom_direct_on_blaxel",
     ),
@@ -168,7 +166,6 @@ LINEAGE = [
             "rollout_runtime.config.episode": "judge_episode:SandboxedRankedEpisode",
             "rollout_runtime.config.sandbox": SANDBOX,
             "rollout.max_concurrent_rollouts": 8,
-            "rollout.max_rollout_retries": 2,
             "rollout.setup_timeout_seconds": 90.0,
         },
         id="llm_judge_on_blaxel",

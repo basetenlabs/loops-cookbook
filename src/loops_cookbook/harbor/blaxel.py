@@ -44,6 +44,7 @@ from pydantic import SecretStr
 
 from loops_cookbook.evidence import JsonValue
 from loops_cookbook.harbor.attempts import PREFLIGHT, attempt_for, release_sandbox
+from loops_cookbook.harbor.errors import SandboxLost
 from loops_cookbook.harbor.oom import oom_kills
 from loops_cookbook.providers.blaxel.api import image_build_specification
 from loops_cookbook.providers.blaxel.images import blaxel_image
@@ -56,20 +57,7 @@ from loops_cookbook.providers.blaxel.incidents import (
     workload_failed,
 )
 from loops_cookbook.providers.blaxel.usage import attach
-from loops_cookbook.resources.api import ResourceHandle, ResourceRequest, SandboxGone
-
-
-class SandboxLost(SandboxGone):
-    """Raised when the sandbox went away under a command.
-
-    The sandbox may have been deleted, reaped, or kept past its time to live (TTL). It is
-    a ``SandboxGone``, so an agent can catch the public type and end the attempt,
-    whichever provider ran the sandbox.
-    """
-
-    def __init__(self, reason: str) -> None:
-        # The reason is already a sentence, so it skips SandboxGone's name template.
-        RuntimeError.__init__(self, reason)
+from loops_cookbook.resources.api import ResourceHandle, ResourceRequest
 
 
 def content_image_name(

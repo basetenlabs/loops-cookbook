@@ -7,7 +7,7 @@ import shlex
 from harbor.agents.base import BaseAgent
 from harbor.agents.installed.base import ApiError
 
-from loops_cookbook.harbor import LoopsAgent
+from loops_cookbook.harbor import LoopsAgent, SandboxLost
 from loops_cookbook.model_access import ModelAccessMode, ModelTransportFailure
 
 RUNS: list[str] = []
@@ -169,8 +169,6 @@ class LostSandboxAgent(AnswerAgent):
     """Its sandbox is deleted under it, as the Blaxel environment reports."""
 
     async def run(self, instruction, environment, context) -> None:
-        from loops_cookbook.harbor.blaxel import SandboxLost
-
         RUNS.append("lost")
         await super().run(instruction, environment, context)
         raise SandboxLost("a command's process vanished while it ran: the sandbox is gone")

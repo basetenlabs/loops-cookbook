@@ -6,10 +6,9 @@ import json
 from harbor.agents.options import AgentOptions
 from pydantic import Field, create_model
 
-from loops_cookbook.harbor import LoopsAgent
+from loops_cookbook.harbor import LoopsAgent, SandboxLost
 from loops_cookbook.llm import ContextWindowExceeded, ToolMessage, ToolSchema
 from loops_cookbook.model_access import ModelAccessMode
-from loops_cookbook.resources import SandboxGone
 
 SYSTEM_PROMPT = (
     "You are a skilled software engineer working in a sandboxed environment. "
@@ -124,10 +123,9 @@ class TerminalAgent(LoopsAgent):
                 result = await environment.exec(
                     arguments.command, cwd="/", timeout_sec=self.options.command_timeout
                 )
-            except SandboxGone:
+            except SandboxLost:
                 # No command can bring the sandbox back, so the episode can't go on.
-                # Raising ends the attempt. [rollout] max_rollout_retries decides
-                # whether the run tries it again in a fresh sandbox.
+                # Raising ends the attempt instead of sending commands to a dead sandbox.
                 raise
             except Exception as exc:  # noqa: BLE001 - any other sandbox failure is
                 # the model's problem to react to, not the rollout's to die from.
@@ -190,7 +188,7 @@ class TerminalAgent(LoopsAgent):
             commands = [asyncio.create_task(execute(call)) for call in response.tool_calls]
             try:
                 messages.extend(await asyncio.gather(*commands))
-            except SandboxGone:
+            except BaseException:
                 for command in commands:
                     command.cancel()
                 await asyncio.gather(*commands, return_exceptions=True)

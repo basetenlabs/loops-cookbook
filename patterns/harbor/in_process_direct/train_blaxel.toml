@@ -44,8 +44,8 @@ loss_fn = "cispo"
 [rollout]
 max_concurrent_rollouts = 4
 max_concurrent_verifiers = 4
-# A rollout whose sandbox or trial fails is retried up to this many times.
-max_rollout_retries = 2
+# A failed rollout is discarded at once, instead of retrying in a fresh sandbox.
+max_rollout_retries = 0
 rollout_timeout_seconds = 600
 setup_timeout_seconds = 600
 

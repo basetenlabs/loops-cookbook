@@ -115,7 +115,8 @@ Import each name from the one package that defines it.
   `loops_cookbook.providers` holds the adapters, configured in `[providers.<name>]`,
   that the registry acts through.
 - `loops_cookbook.harbor` runs Harbor as one rollout runtime among others. It provides
-  `create_runtime` and `LoopsAgent`.
+  `create_runtime`, `LoopsAgent` and `SandboxLost`, the exception a cookbook Harbor
+  environment raises when its sandbox goes away under a command.
 - `loops_cookbook.sft` is the SFT recipe. Its core is its data contracts, the rule for
   which tokens train, and `Run`. `sft.cli` and `sft.recipe` wire that core together,
   and `sft.recipe.train` is the entry point that `loops run` calls.
