@@ -164,3 +164,34 @@ async def test_lost_sandbox_cancels_and_awaits_other_commands(terminal):
         await terminal([_reply(tool_calls=calls)], NS(exec=execute))
     assert exc.value is lost
     assert cleaned_up.is_set()
+
+
+async def test_cancelling_the_agent_waits_for_sibling_cleanup(tmp_path):
+    started = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def execute(command, **kwargs):
+        started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            cleanup_started.set()
+            await release_cleanup.wait()
+            finished.set()
+            raise
+
+    call = NS(name="bash", arguments={"command": "blocked"}, id="blocked")
+    generate = AsyncMock(side_effect=[_reply(tool_calls=[call])])
+    conversation = NS(generate=generate, discard=lambda _: None)
+    agent = TerminalAgent(logs_dir=tmp_path, **OPTIONS)
+    agent.bind_loops_services(services_for(NS(conversation=lambda: conversation)))
+    task = asyncio.create_task(agent.run("Do the task", NS(exec=execute), NS(metadata=None)))
+    await started.wait()
+    task.cancel()
+    await cleanup_started.wait()
+    release_cleanup.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert finished.is_set()

@@ -190,7 +190,8 @@ class TerminalAgent(LoopsAgent):
                 messages.extend(await asyncio.gather(*commands))
             except BaseException:
                 for command in commands:
-                    command.cancel()
+                    if not command.done() and not command.cancelling():
+                        command.cancel()
                 await asyncio.gather(*commands, return_exceptions=True)
                 raise
         context.metadata = {
