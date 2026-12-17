@@ -22,7 +22,7 @@ from support.harness import Renderer
 from support.resources import episode, local
 
 from loops_cookbook.evidence import TaskRef
-from loops_cookbook.harbor import attempts, blaxel
+from loops_cookbook.harbor import SandboxLost, attempts, blaxel
 from loops_cookbook.harbor.attempts import SandboxNotReleased
 from loops_cookbook.harbor.blaxel import BlaxelEnvironment
 from loops_cookbook.model_access.api import ModelAccessMode
@@ -488,13 +488,12 @@ async def test_a_sandbox_deleted_under_a_command_is_lost_not_a_silent_success(
     environment, api, log
 ):
     """Harbor would report exit 0 and no output; the environment says the sandbox is gone."""
-    from loops_cookbook.harbor.blaxel import SandboxLost
-
     env = environment()
 
     attaching(api, log, vanishes="sleep")
     await env.start(force_build=False)
     assert (await env.exec("echo fine")).return_code == 0
+    # Agents catch the public Harbor exception to end the attempt.
     with pytest.raises(SandboxLost, match="the sandbox is gone"):
         await env.exec("sleep 120")
     with pytest.raises(SandboxLost):
@@ -507,9 +506,6 @@ async def test_a_sandbox_that_takes_no_command_for_the_replay_budget_is_lost(
     environment, api, log, monkeypatch
 ):
     """Deleted between commands: each later command would otherwise wait the budget again."""
-    from loops_cookbook.harbor import blaxel
-    from loops_cookbook.harbor.blaxel import SandboxLost
-
     monkeypatch.setattr(blaxel, "REPLAY_BUDGET_SECONDS", 0.05)
     monkeypatch.setattr("loops_cookbook.providers.blaxel.incidents.REPLAY_BUDGET_SECONDS", 0.05)
     env = environment()

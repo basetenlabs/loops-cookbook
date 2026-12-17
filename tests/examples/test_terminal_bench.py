@@ -4,6 +4,7 @@
 Its model is faked at the conversation, so each test scripts the replies.
 """
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -14,6 +15,8 @@ import terminal_agent
 import yaml
 from support.builders import services_for
 from terminal_agent import TerminalAgent
+
+from loops_cookbook.harbor import SandboxLost
 
 JOB = Path(__file__).resolve().parents[2] / "examples" / "terminal_bench" / "harbor.yaml"
 OPTIONS = yaml.safe_load(JOB.read_text())["agents"][0]["kwargs"]
@@ -137,3 +140,58 @@ async def test_a_tool_error_is_capped_like_any_other_tool_output(terminal):
         m for m in ran.generate.await_args_list[-1].kwargs["messages"] if m.get("role") == "tool"
     )
     assert len(json.loads(tool_message["content"])["error"]) <= 64
+
+
+async def test_lost_sandbox_cancels_and_awaits_other_commands(terminal):
+    started = asyncio.Event()
+    cleaned_up = asyncio.Event()
+    lost = SandboxLost("test")
+
+    async def execute(command, **kwargs):
+        if command == "lost":
+            await started.wait()
+            raise lost
+        started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            await asyncio.sleep(0)
+            cleaned_up.set()
+            raise
+
+    calls = [NS(name="bash", arguments={"command": cmd}, id=cmd) for cmd in ("lost", "blocked")]
+    with pytest.raises(SandboxLost) as exc:
+        await terminal([_reply(tool_calls=calls)], NS(exec=execute))
+    assert exc.value is lost
+    assert cleaned_up.is_set()
+
+
+async def test_cancelling_the_agent_waits_for_sibling_cleanup(tmp_path):
+    started = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def execute(command, **kwargs):
+        started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            cleanup_started.set()
+            await release_cleanup.wait()
+            finished.set()
+            raise
+
+    call = NS(name="bash", arguments={"command": "blocked"}, id="blocked")
+    generate = AsyncMock(side_effect=[_reply(tool_calls=[call])])
+    conversation = NS(generate=generate, discard=lambda _: None)
+    agent = TerminalAgent(logs_dir=tmp_path, **OPTIONS)
+    agent.bind_loops_services(services_for(NS(conversation=lambda: conversation)))
+    task = asyncio.create_task(agent.run("Do the task", NS(exec=execute), NS(metadata=None)))
+    await started.wait()
+    task.cancel()
+    await cleanup_started.wait()
+    release_cleanup.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert finished.is_set()

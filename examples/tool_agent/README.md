@@ -92,7 +92,7 @@ groups always score alike.
 | The agent's deadline, `agent_timeout_seconds`, cuts `run()` off after the model has replied at least once. | The episode is graded on what it left. Any command that the deadline cut is killed before the check runs. |
 | The agent's deadline passes before the model's first reply. | Nothing can train. The cookbook discards the rollout as `unversioned` and counts it as a sampling failure. |
 | A command fails, or is killed at its timeout. Or a tool is unknown, or its arguments are wrong. | The model reads the problem as the tool's result, and the episode goes on. |
-| A call to Blaxel raises an exception. | The episode doesn't catch it. During sampling, the run retries the attempt, up to `max_rollout_retries`. During grading, the run grades the episode again, up to `grading_retries`. |
+| A call to Blaxel raises an exception. | The episode doesn't catch it. During sampling, the run applies `max_rollout_retries`, which the shipped config sets to 0. During grading, the run grades the episode again, up to `grading_retries`. |
 | The check fails, or its wait ends before the check does, so its status isn't `completed`. | The episode scores 0 once `await sandbox.ensure_alive()` returns. If the sandbox went away, the run grades the episode again. |
 
 The check trusts the sandbox. An agent that detaches processes can influence the check.

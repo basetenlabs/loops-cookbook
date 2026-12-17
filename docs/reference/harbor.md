@@ -533,6 +533,22 @@ verifier scores stands. Only the cookbook's own rollout clock discards an episod
 happened as `runtime/harbor/trial_exceptions/<type>`, which you can compare with the
 number of trials in `runtime/harbor/sampling_trials`.
 
+When the cookbook's Blaxel environment proves that its sandbox is gone,
+`environment.exec()` raises `SandboxLost` from `loops_cookbook.harbor`. An agent should
+catch and re-raise that exception instead of showing it to the model as a tool error.
+The attempt then ends without a reward, because no command can use the sandbox again.
+
+```python
+from loops_cookbook.harbor import SandboxLost
+
+try:
+    result = await environment.exec(command)
+except SandboxLost:
+    raise
+except Exception as exc:
+    ...  # Show the error to the model as a tool result.
+```
+
 ### When a sandbox runs out of memory or disk
 
 A sandbox that runs out of memory or disk is a sizing question. Its memory and disk

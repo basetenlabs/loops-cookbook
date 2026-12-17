@@ -33,7 +33,8 @@ The example has these files:
 - `harbor.yaml` pins the official Terminal-Bench 2.1 dataset. It selects Blaxel through
   the cookbook's environment class, `loops_cookbook.harbor.blaxel:BlaxelEnvironment`.
   Its `retry` block applies only to a task whose verifier runs in a separate sandbox.
-  The run retries a trial whose sandbox or agent fails, up to `max_rollout_retries`.
+  The config sets `max_rollout_retries = 0`, so a trial whose sandbox or agent fails
+  is discarded at once.
 - `train.toml` runs in async mode, with eight rollouts per group, four groups per update
   and 50 updates, on serverless Loops.
 - `echo_loss.py` and `train_echo.toml` run the same training with
@@ -59,6 +60,14 @@ The trajectory budget, `max_trajectory_tokens`, limits the tokens of the whole e
 The agent doesn't sample a generation again when the trajectory budget cut it, because
 every retry would get the same room. It keeps the generation, which trains, and the
 episode ends as `context_overflow`.
+
+## When the sandbox goes away
+
+The cookbook's Blaxel environment raises `SandboxLost` when Blaxel reports that the
+sandbox was deleted, reaped, or kept past its TTL. The agent catches it and lets it end
+the attempt, because no command can use a sandbox that is gone. The agent does not show
+the error to the model. The run discards the failed rollout at once, because
+`max_rollout_retries` is 0.
 
 ## Sandbox sizes
 

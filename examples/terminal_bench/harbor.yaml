@@ -31,7 +31,7 @@ environment:
     ttl: 8h
 retry:
   # Only separate-verifier regrades use this block: a trial whose sandbox or agent fails
-  # is retried by the run, through [rollout] max_rollout_retries. Terminal-Bench verifies
+  # is handled by the run under [rollout] max_rollout_retries. Terminal-Bench verifies
   # in the agent's own sandbox, so this applies only if a task's verifier is separate.
   max_retries: 4
   min_wait_sec: 5

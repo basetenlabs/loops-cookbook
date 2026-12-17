@@ -53,8 +53,8 @@ config = { observation_weight = 0.05 }
 [rollout]
 max_concurrent_rollouts = 48
 max_concurrent_verifiers = 48
-# A rollout whose sandbox or trial fails is retried up to this many times.
-max_rollout_retries = 2
+# A failed rollout is discarded at once, instead of retrying in a fresh sandbox.
+max_rollout_retries = 0
 max_consecutive_rollout_failures = 100
 # Every sandbox create, image build and release holds one of these slots. A create
 # holds it through its deploy wait, and a release through its absence check. With up

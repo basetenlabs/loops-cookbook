@@ -66,7 +66,7 @@ PACKAGE_EXPORTS = {
         "SamplingFailure",
     },
     # An agent subclasses LoopsAgent; the training TOML names create_runtime.
-    "loops_cookbook.harbor": {"LoopsAgent", "create_runtime"},
+    "loops_cookbook.harbor": {"LoopsAgent", "SandboxLost", "create_runtime"},
     # The programmatic training surface.
     "loops_cookbook.rl": {
         "Config",
