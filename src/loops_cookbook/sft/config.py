@@ -62,13 +62,14 @@ class DataSettings(Section):
     shuffle_seed: int = Field(
         default=0,
         description="The seed that chooses the held-out rows and each epoch's order. "
-        "By default epoch e shuffles with shuffle_seed + e (see reshuffle_each_epoch), so a "
-        "resumed run sees the same order.",
+        "By default, epoch e shuffles with shuffle_seed + e, so a resumed run sees the same "
+        "order. Set reshuffle_each_epoch to false to shuffle every epoch with shuffle_seed.",
     )
     reshuffle_each_epoch: bool = Field(
         default=True,
         description="Give each epoch its own order, shuffled with shuffle_seed + e. Set it "
-        "to false to give every epoch the same order, shuffled with shuffle_seed.",
+        "to false to give every epoch the same order, shuffled with shuffle_seed. A decision "
+        "run then also renders each row the same way in every epoch.",
     )
     render_workers: int | None = Field(
         default=None,

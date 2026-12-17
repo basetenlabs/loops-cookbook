@@ -99,11 +99,13 @@ A `tokens` row is never rendered. It is checked only against the token budget.
 `plan` renders each `decision` row once in its canonical form with the
 `DecisionRenderer`, checks it against `max_seq_len` and hashes it into
 `decision_digest`. During training, each batch renders its rows again with a random
-number generator seeded by `(shuffle_seed, epoch, sequence_index)`. The option order
-and state formatting then vary from epoch to epoch, and a resumed run repeats them
-exactly. The batch pads every row's `target_tokens` with `-100` and its `weights` with
-`0.0`, up to the batch's widest option count. Each update then stays one
-`forward_backward` and one `optim_step`. Validation always scores the canonical
+number generator seeded by `(shuffle_seed, shuffle_epoch, sequence_index)`.
+`Schedule.shuffle_epoch` returns the step's epoch by default, so the option order and
+state formatting vary from epoch to epoch. With `[data] reshuffle_each_epoch = false`,
+it returns 0, so every epoch repeats the first epoch's row order and renders. A resumed
+run repeats them exactly. The batch pads every row's `target_tokens` with `-100` and
+its `weights` with `0.0`, up to the batch's widest option count. Each update then stays
+one `forward_backward` and one `optim_step`. Validation always scores the canonical
 renders.
 
 `render_split` does the rendering. It renders a batch of rows at a time, in a thread of
@@ -197,10 +199,12 @@ contract tests run the real Qwen3.6, GLM-5.3 and Nemotron renderers.
    `test_trainer.py::test_a_trained_position_without_a_logprob_is_an_error`
    and
    `test_trainer.py::test_validation_runs_forward_only`.
-10. **Each epoch trains every sequence once, in an order of its own, at the scheduled
-    learning rate. `max_steps` counts the run's updates, including a resume's.** The
-    tests are
-    `test_run.py::test_each_epoch_trains_every_sequence_once_in_its_own_order`,
+10. **Each epoch trains every sequence once, by default in an order of its own, at the
+    scheduled learning rate. `max_steps` counts the run's updates, including a
+    resume's.** The tests are
+    `test_run.py::test_each_epoch_trains_every_sequence_once_in_its_own_order_by_default`,
+    `test_run.py::test_without_reshuffling_every_epoch_trains_in_the_same_order`,
+    `test_decision.py::test_a_decision_run_without_reshuffling_sends_every_epoch_the_same_batches`,
     `test_run.py::test_learning_rate_warms_up_then_follows_its_schedule`,
     `test_run.py::test_max_steps_stops_mid_epoch_and_0_runs_every_epoch`,
     `test_run.py::test_a_resume_at_max_steps_completes_without_training`

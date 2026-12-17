@@ -554,17 +554,23 @@ class Schedule:
             )
         return f"Raise {' and '.join(self._binding())} to train more"
 
+    def shuffle_epoch(self, step: int) -> int:
+        """Return the epoch whose randomness ``step`` uses.
+
+        Without reshuffling, every epoch repeats epoch 0, so it trains on the same rows in
+        the same order, rendered the same way.
+        """
+        return step // self.steps_per_epoch if self.reshuffle_each_epoch else 0
+
     def batch(self, step: int) -> list[int]:
         """Return the sequence indices for ``step``.
 
-        Epoch ``e`` is the shuffle seeded with ``seed + e``, or every epoch the shuffle
-        seeded with ``seed`` when ``reshuffle_each_epoch`` is false, so a resumed run picks
-        up the order where it stopped.
+        The order is shuffled with the seed ``shuffle_seed`` plus the shuffle epoch, so a
+        resumed run picks up the order where it stopped.
         """
-        epoch, position = divmod(step, self.steps_per_epoch)
+        position = step % self.steps_per_epoch
         order = list(range(self.sequences))
-        seed = self.shuffle_seed + epoch if self.reshuffle_each_epoch else self.shuffle_seed
-        random.Random(seed).shuffle(order)
+        random.Random(self.shuffle_seed + self.shuffle_epoch(step)).shuffle(order)
         size = self.training.batch_size
         return order[position * size : (position + 1) * size]
 
@@ -933,7 +939,6 @@ class Run:
                 indices = schedule.batch(step)
                 if is_decision:
                     assert decision_renderer is not None
-                    epoch_index = step // schedule.steps_per_epoch
                     batch = await see_through(
                         in_thread(
                             render_decision_batch,
@@ -941,7 +946,7 @@ class Run:
                             indices,
                             decision_renderer,  # pyright: ignore[reportArgumentType]
                             seed=config.data.shuffle_seed,
-                            epoch=epoch_index,
+                            epoch=schedule.shuffle_epoch(step),
                             max_seq_len=config.model.max_seq_len,
                         )
                     )

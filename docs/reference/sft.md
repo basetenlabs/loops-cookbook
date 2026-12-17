@@ -165,6 +165,8 @@ the options of `choice` and `noul` questions, and it writes structured JSON stat
 compactly half of the time. A `score` question keeps its level order. A row with
 `metadata.fixed_order = true` keeps both its option order and its state formatting.
 Use it for rows whose layout must not change, such as rows with an abstention option.
+With `[data] reshuffle_each_epoch = false`, every epoch renders each row the way the
+first epoch did.
 
 To train another model family or use another prompt format, set
 `[model] renderer = "module:callable"` to a factory that returns a
