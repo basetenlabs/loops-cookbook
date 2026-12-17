@@ -117,7 +117,7 @@ def test_a_parsed_turn_with_several_calls_bridges_to_a_full_render(renderer, qwe
     native = renderer.parse(first.ids, completion, TOOLS).native_message
     assert native is not None
     assert [call.get("id") for call in native["tool_calls"]] == [None, None]
-    # A gateway names the calls for the agent; the parsed turn still has no IDs.
+    # Calling the renderer directly bypasses the client that assigns IDs.
     results = [_result("call_1", WIDE, "second"), _result("call_0", SMALL, "first")]
 
     bridged = renderer.bridge(

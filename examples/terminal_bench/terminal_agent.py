@@ -102,7 +102,7 @@ class TerminalAgent(LoopsAgent):
                 # would otherwise spend the model's context explaining itself.
                 return {
                     "role": "tool",
-                    "tool_call_id": call.id or "",
+                    "tool_call_id": call.id,
                     "name": call.name,
                     "content": json.dumps(
                         {
@@ -140,7 +140,7 @@ class TerminalAgent(LoopsAgent):
                 return error(f"Tool execution failed: {detail}")
             return {
                 "role": "tool",
-                "tool_call_id": call.id or "",
+                "tool_call_id": call.id,
                 "name": "bash",
                 "content": json.dumps(
                     {

@@ -43,7 +43,7 @@ class UserMessage(TypedDict):
 
 
 class ToolMessage(TypedDict):
-    """One tool result, answering a call by the ID the model gave it."""
+    """A tool result answers a call by the ID the client returned."""
 
     role: Literal["tool"]
     tool_call_id: str

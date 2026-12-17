@@ -10,7 +10,7 @@ import inspect
 import json
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import partial
 from typing import Any, Protocol
@@ -150,6 +150,10 @@ class LLMResponse:
     # the renderer has no ``reasoning_tokens`` method to count them.
     reasoning_tokens: int | None = None
 
+    def __post_init__(self) -> None:
+        if self.parsed is not None and self.parsed.tool_calls:
+            object.__setattr__(self, "parsed", _with_call_ids(self.parsed, self.sample.sample_id))
+
     @property
     def usage(self) -> TokenUsage:
         """The generation's prompt and completion token counts."""
@@ -177,12 +181,19 @@ class LLMResponse:
 
     @property
     def tool_calls(self):
-        """Every tool call the model wrote, each with the ``status`` the renderer gave it."""
+        """Return every tool call with the ``status`` the renderer gave it.
+
+        Each call has an ``id``. Answer it with a tool message whose ``tool_call_id`` is
+        that ID. A call the model wrote without one has ``call_<sample id>_<n>``.
+        """
         return self.parsed.tool_calls if self.parsed is not None else ()
 
     @property
     def native_message(self) -> Mapping[str, object] | None:
-        """Return a copy of the provider-native assistant message, kept apart from the evidence."""
+        """Return a copy of the provider-native assistant message, kept apart from the evidence.
+
+        The cookbook's renderers use the same IDs here as in ``tool_calls``.
+        """
         return deepcopy(self.parsed.native_message) if self.parsed is not None else None
 
     @property
@@ -194,8 +205,8 @@ class LLMResponse:
         renders back to what the model wrote. For that reply, this property returns the
         turn as the model wrote it. The turn holds the content, the reasoning and every
         call. Each call carries its ID, its name and its arguments as text. A call
-        without an ID gets ``call_<sample id>_<n>``. A call without a name gets ``""``.
-        A call whose arguments could not be read carries the raw call text.
+        without a name gets ``""``. A call whose arguments could not be read carries
+        the raw call text.
 
         The conversation never renders this message. The next turn bridges from the
         reply's sampled tokens. A conversation that cannot bridge refuses to continue
@@ -213,11 +224,11 @@ class LLMResponse:
             message["reasoning_content"] = self.parsed.reasoning_content
         message["tool_calls"] = [
             {
-                "id": call.id or f"call_{self.sample.sample_id}_{index}",
+                "id": call.id,
                 "type": "function",
                 "function": {"name": call.name or "", "arguments": _arguments_text(call)},
             }
-            for index, call in enumerate(self.parsed.tool_calls)
+            for call in self.parsed.tool_calls
         ]
         return message
 
@@ -286,6 +297,36 @@ def canonical_arguments(arguments: object) -> str:
         except json.JSONDecodeError:
             return arguments
     return json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _with_call_ids(parsed: ParsedReply, sample_id: str) -> ParsedReply:
+    """Give each tool call an ID that the agent can echo in its result."""
+    native = parsed.native_message
+    written = native.get("tool_calls") if native is not None else None
+    # Custom renderers can use their own message format. Only pair calls when the
+    # native message lists one dictionary per parsed call, as Prime does.
+    if (
+        not isinstance(written, list)
+        or len(written) != len(parsed.tool_calls)
+        or not all(isinstance(item, dict) for item in written)
+    ):
+        written = None
+
+    calls = []
+    native_calls = []
+    for index, call in enumerate(parsed.tool_calls):
+        item = written[index] if written else None
+        native_id = item.get("id") if item is not None else None
+        call_id = call.id or (native_id if isinstance(native_id, str) else None)
+        if not call_id:
+            call_id = f"call_{sample_id}_{index}"
+        calls.append(replace(call, id=call_id))
+        if item is not None:
+            native_calls.append({**item, "id": call_id})
+
+    if native is not None and native_calls:
+        native = {**native, "tool_calls": native_calls}
+    return replace(parsed, tool_calls=tuple(calls), native_message=native)
 
 
 @dataclass(frozen=True, slots=True)
@@ -864,36 +905,35 @@ class Conversation:
             raise RendererFailure(
                 f"the renderer could not count the reasoning tokens: {type(error).__name__}: {error}"
             ) from error
+        parse_error = None
         if parsed.native_message is None:
             if all(call.status == ToolCallParseStatus.OK for call in parsed.tool_calls):
                 raise RendererFailure(
                     "the renderer returned no native assistant message and reported no "
                     "tool call it could not parse"
                 )
-            response = LLMResponse(
-                sample=sample,
-                parsed=parsed,
-                parse_error=RenderingError("a tool call did not parse; see tool_calls[i].status"),
-                reasoning_tokens=reasoning_tokens,
-            )
-            # When the agent appends ``history_message``, the next turn bridges from
-            # this reply's tokens. Nothing ever renders that message.
-            standin = response.history_message
-            if standin is not None:
-                self._unrendered[sample.sample_id] = _Turn.of(standin)
-                self._previous_history = [*history, deepcopy(standin)]
-            return response
-        if not all(renders_back(call) for call in parsed.tool_calls):
+            parse_error = RenderingError("a tool call did not parse; see tool_calls[i].status")
+        elif not all(renders_back(call) for call in parsed.tool_calls):
             raise RendererFailure(
                 "the renderer returned a native assistant message for a tool call it could "
                 "not parse; no message renders back to what the model wrote"
             )
+
+        response = LLMResponse(sample, parsed, parse_error, reasoning_tokens)
+        # Keep the same call IDs that the agent will echo on the next turn.
+        message = response.history_message
+        assert message is not None
+        self._previous_history = [*history, message]
+        written = _Turn.of(message)
+        if parse_error is not None:
+            self._unrendered[sample.sample_id] = written
+            return response
+
         # The model may now have written a parsed turn equal to one kept unrendered,
         # because a model that names its calls can retry word for word. Rendering that
         # turn puts no words in the model's mouth, whichever copy the agent appends. The
         # exception is a history that already holds the kept copy, written before the
         # model wrote the turn whole.
-        written = _Turn.of(parsed.native_message)
         released = [
             key
             for key, kept in self._unrendered.items()
@@ -906,12 +946,7 @@ class Conversation:
         for sample_id in released:
             del self._unrendered[sample_id]
             self._discarded.discard(sample_id)
-        self._previous_history = [*history, deepcopy(parsed.native_message)]
-        return LLMResponse(
-            sample=sample,
-            parsed=parsed,
-            reasoning_tokens=reasoning_tokens,
-        )
+        return response
 
     def _refuse_unrendered(self, history: Sequence[Mapping[str, Any]]) -> None:
         """Refuse a full render that would render a turn kept unrendered.

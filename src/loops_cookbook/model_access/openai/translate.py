@@ -433,9 +433,10 @@ def completion(
         )
     calls: list[ChatCompletionMessageToolCall] = []
     if reply.native_message is not None and tools_offered:
-        for index, call in enumerate(reply.tool_calls):
+        for call in reply.tool_calls:
             if call.name is None:
                 continue
+            assert call.id is not None
             arguments = call.arguments
             text = (
                 arguments
@@ -444,7 +445,7 @@ def completion(
             )
             calls.append(
                 ChatCompletionMessageToolCall(
-                    id=call.id or f"call_{sample_id}_{index}",
+                    id=call.id,
                     type="function",
                     function=Function(name=call.name, arguments=text),
                 )

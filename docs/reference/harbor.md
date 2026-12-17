@@ -284,18 +284,16 @@ class MyAgent(LoopsAgent):
             )
             if reply.truncated:
                 break
-            turn = reply.history_message  # the turn as written, parsed or not
-            history.append(turn)
+            history.append(reply.history_message)
             if not reply.tool_calls:
                 break
-            for call, written in zip(reply.tool_calls, turn["tool_calls"]):
-                call_id = written.get("id") or ""  # answer the call by the ID the turn gives it
-                if call.status != "ok":  # a call that did not parse: tell the model
-                    history.append({"role": "tool", "tool_call_id": call_id, "name": call.name or "",
+            for call in reply.tool_calls:
+                if call.status != "ok":
+                    history.append({"role": "tool", "tool_call_id": call.id, "name": call.name or "",
                                     "content": f"could not parse: {call.raw}"})
                     continue
                 result = await environment.exec(call.arguments["command"])
-                history.append({"role": "tool", "tool_call_id": call_id, "name": call.name,
+                history.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
                                 "content": result.stdout})
 ```
 
@@ -303,8 +301,9 @@ class MyAgent(LoopsAgent):
 records the exact tokens and returns the reply. The reply has these fields:
 
 - `content` and `reasoning_content` hold the reply's text and its reasoning.
-- `tool_calls` holds the parsed tool calls. Each call has a `status`. Its `arguments`
-  is a dict when the call parsed, and its `id` may be `None`.
+- `tool_calls` holds the parsed tool calls. Each call has a `status` and an `id`.
+  When the call parses, `arguments` holds a dictionary. Set `tool_call_id` on each
+  result to the `id` of the call it answers.
 - `stop_reason` says why the generation stopped, and `usage` counts its tokens.
 - `parse_error` says why a tool call didn't parse.
 - `native_message` is the assistant turn in the model's own format.

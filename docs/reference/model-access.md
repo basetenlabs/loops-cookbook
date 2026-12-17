@@ -94,7 +94,7 @@ Each `generate(messages=..., tools=..., ...)` call does four things:
    writes the token arrays.
 4. **Parse.** The renderer parses the completion into `content`, `reasoning_content` and
    `tool_calls`. It also builds `native_message`, which is the assistant turn in the
-   model's own format, for the agent to append to its history.
+   model's own format. Use `reply.history_message` to [answer tool calls](#answer-tool-calls).
 
    A tool call that the renderer couldn't parse is still the model's output. The reply
    carries every call with its `status`, `native_message` is `None`, and `parse_error`
@@ -121,6 +121,34 @@ prompt, which doesn't train. The earlier sampled tokens stay attached to the ear
 run builds one renderer for each value at startup. A generation uses the renderer for
 the value it names. The bridge continues only on the renderer that sampled the previous
 turn.
+
+## Answer tool calls
+
+Append `reply.history_message` to your history as it is. For each call in
+`reply.tool_calls`, set the result's `tool_call_id` to `call.id`. For example, if
+the model called one tool and the tool returned `"hello"`, append both messages.
+
+```python
+call = reply.tool_calls[0]
+history.append(reply.history_message)
+history.append({"role": "tool", "tool_call_id": call.id, "content": "hello"})
+```
+
+The client keeps each tool call identifier (ID) the model wrote. When a call has no
+ID, the client assigns `call_<sample_id>_<n>`, where `n` counts from zero within the
+reply. You cannot tell whether the model wrote an ID by checking `call.id`.
+
+With the built-in renderers, the call has the same ID in `reply.tool_calls`,
+`reply.history_message` and, when available, `reply.native_message`. If you write
+a custom renderer, follow the [renderer protocol](renderers.md#the-renderer-protocol)
+to keep those IDs in sync.
+
+Check `call.status` to see whether the renderer parsed the call. Even a call that
+failed to parse has an ID, so you can send an error as its result.
+
+Some chat templates use the ID to look up the tool's name or put results in call
+order. If you replace the IDs in the assistant message, the client also has to render
+the history again.
 
 ## Structured output
 
@@ -293,14 +321,8 @@ history from what the agent sent, which has no call.
 
 ### Tool call IDs
 
-Chat Completions requires an ID on every tool call. When the model's format carries no
-ID, the gateway gives the call one, `call_<sample_id>_<n>`. The agent's tool result
-echoes that ID back, and the gateway uses it only to match the result to its call. The
-native message that the next turn continues has no ID, as with direct access.
-
-A template that prints IDs, such as Kimi's, prints the model's own IDs, and the gateway
-passes them through. Only a call that the model wrote with an empty ID would show an ID
-from the gateway.
+The gateway returns the [same tool call IDs](#answer-tool-calls) as the direct
+client. Echo each call's `id` in the `tool_call_id` of its result.
 
 ### Delivery, retries and discards
 
