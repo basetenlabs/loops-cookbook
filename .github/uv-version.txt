@@ -1,0 +1,3 @@
+# The uv every workflow installs: each setup-uv step reads it with version-file.
+# Change the version here to move them all.
+uv==0.13.14
