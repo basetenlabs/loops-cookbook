@@ -272,6 +272,7 @@ def tool_call_model(request):
 DEEPSEEK_V41_MODELS = {
     "DeepSeek-V4.1-Flash": ("v4.1", "314113f8a7dadb388215396ba5fbee2c610a04d6"),
     "DeepSeek-V4.1-Flash-1017": ("1017", "08c8657f02291e11b6f6b63e0e16014f8e748518"),
+    "DeepSeek-V4.1-Flash-1214": ("1214", "1589ebaad349c28fa53ee02584ff0b48c1728522"),
 }
 
 

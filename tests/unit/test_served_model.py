@@ -7,7 +7,7 @@ from typing import cast
 
 import pytest
 from baseten.loops import ServerCapabilities, ServiceClient
-from support.fakes import CAPABILITIES_URL
+from support.fakes import CAPABILITIES_URL, names_the_cookbook
 
 from loops_cookbook.settings import ModelSettings
 from loops_cookbook.trainer import CredentialsError, check_served_model
@@ -52,6 +52,13 @@ async def test_a_served_model_reports_its_sequence_budget_and_the_enabled_limit(
     [request] = loops.requests
     assert (request.method, str(request.url)) == ("GET", CAPABILITIES_URL)
     assert request.headers["Authorization"] == "Api-Key key"
+
+
+async def test_the_check_names_the_cookbook_in_its_user_agent(loops):
+    await check_served_model(ModelSettings(lora_rank=32, base_model=NEMOTRON))
+
+    [request] = loops.requests
+    assert names_the_cookbook(request)
 
 
 async def test_an_unset_sequence_budget_reports_the_models_limit(loops):
@@ -230,7 +237,7 @@ async def test_opening_the_session_does_not_spend_the_capabilities_budget(loops,
     monkeypatch.setattr("loops_cookbook.trainer._CAPABILITIES_TIMEOUT", 0.2)
 
     class SlowSession:
-        def __init__(self):
+        def __init__(self, **kwargs):
             time.sleep(0.3)  # the constructor's blocking session request
 
         async def get_server_capabilities_async(self):
@@ -244,7 +251,7 @@ async def test_opening_the_session_does_not_spend_the_capabilities_budget(loops,
 async def test_a_client_whose_own_settings_are_wrong_fails_the_check(loops, monkeypatch):
     """A ServiceClient refusing its settings is the config's error, never 'not checked'."""
 
-    def refuse():
+    def refuse(**kwargs):
         raise ValueError("LOOPS_TEAM 'reserch' is not a team this key can use")
 
     monkeypatch.setattr("loops_cookbook.trainer.ServiceClient", refuse)
@@ -307,3 +314,14 @@ async def test_check_served_model_passes_use_case_query_parameter(loops, use_cas
     [request] = loops.requests
     assert (request.method, str(request.url)) == ("GET", f"{CAPABILITIES_URL}?use_case={use_case}")
     assert request.headers["Authorization"] == "Api-Key key"
+
+
+async def test_check_served_model_skips_when_internal_backend_version_is_set(loops, monkeypatch):
+    monkeypatch.setenv("INTERNAL_LOOPS_BACKEND_VERSION", "f85bad42")
+
+    line = await check_served_model(ModelSettings(lora_rank=32, base_model="acme/Unlisted"))
+
+    assert (
+        line == "Loops model: acme/Unlisted not checked (INTERNAL_LOOPS_BACKEND_VERSION=f85bad42)"
+    )
+    assert loops.requests == []

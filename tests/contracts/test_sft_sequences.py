@@ -90,6 +90,7 @@ def build(request, name, **chat_template_kwargs):
         model = {
             "deepseek-v4.1": "DeepSeek-V4.1-Flash",
             "deepseek-1017": "DeepSeek-V4.1-Flash-1017",
+            "deepseek-1214": "DeepSeek-V4.1-Flash-1214",
         }[name]
         revision = DEEPSEEK_V41_MODELS[model][1]
         tokenizer = pinned_tokenizer(
@@ -119,7 +120,17 @@ def build(request, name, **chat_template_kwargs):
 
 
 @pytest.fixture(
-    params=["qwen", "glm", "nemotron", "deepseek-v4.1", "deepseek-1017", "kimi", "inkling2", "muse"]
+    params=[
+        "qwen",
+        "glm",
+        "nemotron",
+        "deepseek-v4.1",
+        "deepseek-1017",
+        "deepseek-1214",
+        "kimi",
+        "inkling2",
+        "muse",
+    ]
 )
 def family(request):
     """``(name, renderer, tokenizer)`` for each supported model family."""
@@ -251,6 +262,8 @@ WITHOUT_REASONING = [
         ("deepseek-v4.1", {"enable_thinking": False}, True),
         ("deepseek-1017", {}, True),
         ("deepseek-1017", {"enable_thinking": False}, True),
+        ("deepseek-1214", {}, True),
+        ("deepseek-1214", {"enable_thinking": False}, True),
         ("kimi", {}, True),
         ("kimi", {"thinking": False}, True),
         ("inkling2", {}, True),

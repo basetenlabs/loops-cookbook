@@ -23,7 +23,8 @@ type: summary
 
 The **pr-title** check warns about a title in any other form, but it doesn't block the
 merge. The **pr-labels** workflow labels each PR from the type in its title, and the
-release notes group the PRs by those labels.
+release notes group the PRs by those labels. The workflow can't label a PR from a
+fork, so label such a PR by hand before the release.
 
 The pre-commit hooks check each commit message in the same way. They also run ruff and
 some checks on file contents, such as trailing whitespace and valid TOML. Install the

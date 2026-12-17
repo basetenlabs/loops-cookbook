@@ -112,10 +112,8 @@ recorded, the cookbook strips the provenance from all of them, and
 
 Loops records text prompts only. A rollout runtime whose prompts carry images sets
 `[rollout_runtime] has_images = true`. A run without that setting refuses every request
-that has an image. `loops check` refuses `has_images = true` together with
-`router_replay = true`, and together with the
-[score-centered REINFORCE](#score-centered-reinforce) loss, which records every
-generation too.
+that has an image. `loops check` refuses `has_images = true` with `router_replay = true`
+or any [score-centered loss](#score-centered-reinforce). Both need recorded generations.
 
 ## Groups, advantages, and what gets skipped
 
@@ -134,7 +132,7 @@ in this order:
    advantage trains nothing, because its agent discarded every generation. These
    rollouts still count in the group's mean reward, and
    `trajectory/untrained_rollouts` counts them at each update. With
-   [score-centered REINFORCE](#score-centered-reinforce), a rollout also trains nothing
+   [score centering](#score-centered-reinforce), a rollout also trains nothing
    when the sampler didn't record any of its training rows.
 
 A rollout runtime can have a group grader, which scores a whole group in one call. An
@@ -599,7 +597,7 @@ trainable sample. The cookbook computes the group-centered advantages the same w
 whatever the loss. [Loss aggregation](#loss-aggregation) then controls how much each
 action token contributes to the optimizer update.
 
-- `cispo`, `importance_sampling`, `ppo`, `dro` and `dppo` are Loops' policy losses.
+- `cispo`, `mis`, `importance_sampling`, `ppo`, `dro` and `dppo` are Loops' policy losses.
   Each one runs over the recipe's datums as they are. The cookbook hands
   `loss_fn_config` to Loops unchanged, and a key you leave unset keeps Loops' default:
 
@@ -607,17 +605,27 @@ action token contributes to the optimizer update.
   | --- | --- |
   | `importance_sampling` | It takes no keys. The loss is `−ratio · advantage`. |
   | `ppo`, `cispo` | `clip_low_threshold` (0.8) and `clip_high_threshold` (1.2). The ratio is clipped to [low, high]. |
+  | `mis` | `mask_low_threshold` (0.2) and `mask_high_threshold` (2). A token whose ratio is outside [low, high] gets no weight. |
   | `dro` | `beta` (0.05) is the weight of the `log_ratio²` penalty. |
   | `dppo` | `dppo_mask_high` (0.2), `dppo_mask_low` (0.2), `adv_tau` (1.0) and `kl_tau` (0.001). |
   | `score_centered_reinforce` | `kl_coeff` (0) is the weight of a KL penalty. `kl_estimator` ("k1") is the only estimator Loops supports. |
+  | `score_centered_cispo` | The `score_centered_reinforce` keys, plus `clip_low_threshold` (0.8) and `clip_high_threshold` (1.2), which clip each token's weight. |
+  | `score_centered_gspo` | The `score_centered_reinforce` keys, plus `longest_response_tokens` (required), `clip_low_threshold` (0.9997), `clip_high_threshold` (1.0004), `dual_clip_threshold` (3) and `widen` (1). |
 
-  `loops check` holds each key to the bounds that the Loops trainer applies. It also
-  refuses a key that the loss doesn't take, which the trainer would otherwise ignore.
+  `loops check` validates the bounds and rejects unknown keys for every built-in loss.
   Loops also has `dpo`, which trains on pairs against a reference, and
   `cross_entropy`, which is for SFT. They train other kinds of data.
-- `score_centered_reinforce` is Loops' score-centered REINFORCE loss. It reads what the
-  sampler captured for every generation, which `[training.score_centering]` sets.
-  [Score-centered REINFORCE](#score-centered-reinforce) explains it.
+- `score_centered_reinforce`, `score_centered_cispo` and `score_centered_gspo` use
+  the scores that the sampler records for every generation. See
+  [score-centered REINFORCE](#score-centered-reinforce) for the shared capture settings.
+- `score_centered_cispo` clips each token's importance weight. For truncated importance
+  sampling (TIS) with score centering, set `clip_low_threshold = 0` and
+  `clip_high_threshold = 2`.
+- `score_centered_gspo` uses one weight for the response. At the first token where
+  the running ratio leaves the band, the trainer freezes the weight for earlier
+  tokens. The sampled token that crossed the boundary and all later tokens get
+  zero weight. Set `longest_response_tokens` to roughly the number of sampled
+  tokens in your longest response. This loss needs `capture_top_k`.
 - `custom` runs your own loss through Loops' `forward_backward_custom`. In
   `[training.custom_loss]`, name a `factory` as `module:callable` and give its
   `config`. A module beside the config is importable. The cookbook hands `config` to
@@ -732,9 +740,9 @@ sampler to the trainer.
 The trainer reports no `train/mismatch_*` metrics for this loss. Watch
 `mismatch/abs_logprob_diff`, which the cookbook measures itself.
 
-The loss needs evidence about the sampler's distribution at every generated token. The
-sampler captures that evidence when it samples. By default, it captures the
-probabilities of the 128 most likely tokens, so this is all a run needs:
+All three score-centered losses need the sampler's distribution at every generated
+token. By default, the sampler captures the probabilities of the 128 most likely
+tokens. For example:
 
 ```toml
 [training]
@@ -745,9 +753,9 @@ loss_fn_config = { kl_coeff = 0.0 }
 To capture something else, set one of the two capture modes in
 `[training.score_centering]`:
 
-- `samples` captures that many independent draws from the sampler's distribution at
-  each generated token, from 1 to 64. The trainer averages their scores, which is an
-  unbiased estimate of the expected score.
+- `samples` captures 1 to 64 independent draws from the sampler's distribution at
+  each generated token. The trainer averages their scores to estimate the expected
+  score. Only `score_centered_reinforce` and `score_centered_cispo` support this mode.
 - `capture_top_k` captures the probabilities of that many most likely tokens, from 1
   to 256. The trainer models the rest of the distribution in proportion to its own
   probabilities, so the estimate is approximate. The setting doesn't truncate what the
@@ -768,15 +776,15 @@ than the capture holds.
 [examples/sat/train_score_centered.toml](../../examples/sat/train_score_centered.toml)
 trains the SAT example with this loss.
 
-With this loss, the run works differently from the other built-in losses in these ways:
+The cookbook handles all three score-centered losses as follows:
 
 - The sampler records every training generation, as it does for
   [router replay](#from-a-rollout-to-training-rows). Every training sample request also
   asks for the capture mode you chose. Route capture still follows `router_replay`
   alone. Eval samplers record nothing, because nothing an eval samples trains.
 - Loops runs the trainers of some mixture-of-experts models with router replay always
-  on. Such a trainer replays the routes of every row that carries provenance, and this
-  loss always sends provenance. So on those models, this loss needs
+  on. Such a trainer replays the routes of every row that carries provenance, and
+  score-centered losses always send provenance. On those models, set
   `router_replay = true`. Otherwise the trainer refuses the first step, and the run
   fails with a message that says to set it. On a dense model, leave `router_replay`
   off.
@@ -804,8 +812,8 @@ compute something else:
   a different token count from the one the cookbook assumes. The cookbook applies the
   other aggregations by scaling the advantages, which doesn't scale the KL penalty.
 - It refuses `has_images = true`, because Loops can't record an image prompt.
-- It refuses a `[training.score_centering]` table that sets both modes, and the table
-  with any other loss.
+- It refuses a `[training.score_centering]` table that sets both modes or accompanies
+  a loss that doesn't use score centering.
 
 ### Loss aggregation
 
@@ -863,7 +871,7 @@ rows are recorded or submitted.
   every built-in `forward_backward` call states which reduction it wants, through
   `skip_token_normalization`.
 - `fixed_budget` and `task_mean` keep Loops' sum and multiply the advantages by
-  `1 / D`. This works because the `importance_sampling`, `ppo` and `cispo` losses are
+  `1 / D`. This works because the `importance_sampling`, `ppo`, `cispo` and `mis` losses are
   linear in positively scaled advantages. For `fixed_budget`, `D` is the denominator in
   the table above. For `task_mean`, `D` is the number of groups in the update times the
   group's `T_g`, so it differs from group to group.
@@ -874,7 +882,7 @@ preparation. Splitting the rows for transport never changes the counts used for 
 reduction. Before submission, the cookbook rejects any scaling that would change which
 tokens have nonzero float32 advantages, or that would produce non-finite advantages.
 
-`fixed_budget` and `task_mean` work with `importance_sampling`, `ppo` and `cispo`. The
+`fixed_budget` and `task_mean` work with `importance_sampling`, `ppo`, `cispo` and `mis`. The
 `dro` and `dppo` losses have penalty terms that scaling the advantages wouldn't
 reweight. So they take `sum` or `token_mean`, which divide the whole loss, penalty terms
 included. A custom loss receives the original advantages and reduces them inside its own

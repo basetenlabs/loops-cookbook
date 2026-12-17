@@ -205,6 +205,27 @@ deadline, and later calls return the same client. The cookbook closes the client
 can't find an answer, check that the sandbox is still alive before you score the
 answer as zero, because a missing file in a lost sandbox proves nothing.
 
+The `Episode` rollout runtime does not turn a provider error from a command into
+`SandboxGone` for you. If your harness catches command errors to show them to the
+model, check the sandbox after the error. `run_command` below is your provider call.
+
+```python
+from loops_cookbook.resources import SandboxGone
+
+async def run_tool(sandbox, command):
+    try:
+        return await run_command(await sandbox.client(), command)
+    except SandboxGone:
+        raise
+    except Exception as exc:
+        await sandbox.ensure_alive()
+        return {"error": str(exc)}
+```
+
+If the sandbox is alive, `ensure_alive()` returns and the model receives the tool
+error. If the sandbox is gone, `ensure_alive()` raises `SandboxGone` out of `run()`,
+and the attempt fails as an infrastructure failure.
+
 Blaxel and Daytona sandboxes also provide `await sandbox.write_file(path, content)`,
 which writes UTF-8 text through the managed client. Their `read_file(path)` returns
 the file's text. It returns `None` only after it has proved that a 404 means the file

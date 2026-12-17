@@ -44,6 +44,7 @@ from pydantic import SecretStr
 
 from loops_cookbook.evidence import JsonValue
 from loops_cookbook.harbor.attempts import PREFLIGHT, attempt_for, release_sandbox
+from loops_cookbook.harbor.errors import SandboxLost
 from loops_cookbook.harbor.oom import oom_kills
 from loops_cookbook.providers.blaxel.api import image_build_specification
 from loops_cookbook.providers.blaxel.images import blaxel_image
@@ -57,13 +58,6 @@ from loops_cookbook.providers.blaxel.incidents import (
 )
 from loops_cookbook.providers.blaxel.usage import attach
 from loops_cookbook.resources.api import ResourceHandle, ResourceRequest
-
-
-class SandboxLost(RuntimeError):
-    """Raised when the sandbox went away under a command.
-
-    The sandbox may have been deleted, reaped, or kept past its time to live (TTL).
-    """
 
 
 def content_image_name(

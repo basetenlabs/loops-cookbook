@@ -25,9 +25,11 @@ from loops_cookbook.sft.decision import (
     QevDecisionRenderer,
     build_decision_renderer,
     qev_decision_renderer,
+    supervise_decision,
 )
 from loops_cookbook.sft.run import Outcome, Run, build_renderer
 from loops_cookbook.sft.sequences import Refused, SupervisedSequence, supervise
+from loops_cookbook.sft.trainer import Score, score_readouts
 
 __all__ = [
     "ChatExample",
@@ -44,6 +46,7 @@ __all__ = [
     "QevDecisionRenderer",
     "Refused",
     "Run",
+    "Score",
     "ScoreQuestion",
     "SupervisedSequence",
     "TokenExample",
@@ -52,5 +55,7 @@ __all__ = [
     "load_dataset",
     "load_rows",
     "qev_decision_renderer",
+    "score_readouts",
     "supervise",
+    "supervise_decision",
 ]

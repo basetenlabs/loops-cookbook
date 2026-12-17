@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace as NS
 
 import pytest
@@ -78,3 +79,21 @@ async def test_attach_is_bounded_by_its_deadline(blaxel):
     with pytest.raises(TimeoutError):
         await usage.attach(RESOURCE, timeout_seconds=0.05, sleep=no_wait)
     assert all(closed(read) for read in blaxel.reads)
+
+
+async def test_a_deadline_during_client_close_closes_the_client_on_the_retry(blaxel, monkeypatch):
+    blaxel.statuses = ["DEPLOYING"]
+    real_close = usage.close_clients
+    closing: list[object] = []
+
+    async def interrupted_close(sandbox):
+        closing.append(sandbox)
+        if len(closing) == 1:
+            await asyncio.Event().wait()
+        await real_close(sandbox)
+
+    monkeypatch.setattr(usage, "close_clients", interrupted_close)
+    with pytest.raises(TimeoutError):
+        await usage.attach(RESOURCE, timeout_seconds=0.05, sleep=no_wait)
+    assert len(closing) == 2
+    assert closed(closing[0])

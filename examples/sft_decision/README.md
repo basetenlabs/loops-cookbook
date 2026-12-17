@@ -57,6 +57,48 @@ and accuracy rises from `89.2%` to `92.5%`.
 | 250 | 0.4727 | 0.0588 | 0.5314 | 92.6% |
 | 266 | 0.4730 | 0.0590 | 0.5320 | 92.5% |
 
+## Evaluate the adapter
+
+Training reports its validation numbers from the trainer. `evaluate.py` checks that a
+served adapter gives the same decisions:
+
+```sh
+uv run python examples/sft_decision/evaluate.py --adapter bt://loops:<run id>/sampler_weights/step-<N>
+```
+
+`<run id>` is the `run_id` in the run directory's `run.json`. `<N>` is the last update,
+whose sampler weights are always kept. The run's log prints both.
+
+The script serves the base model and then the adapter, each on a standalone sampler. It
+sends the canonical prompt of every validation row that training scores, and it reads
+each option label's logprob at the final prompt position. Each request passes the prompt's
+state/question boundary, so the sampler can attend over the prompt the way the trainer
+does. The script scores the readouts the way training scores validation. It prints
+`loss`, `nll`, `brier`, `accuracy` and `ece` for both models. It writes per-row
+probabilities to `evaluation.json` beside the script. It writes the file after each
+model, so a failure on the adapter keeps the base model's scores. Pass `--limit N` to
+read only the first `N` validation rows.
+
+The script also prints `boundary_echoed`, the number of replies that echoed the
+boundary back. An echo shows that the boundary reached the sampler. It doesn't show how
+the sampler applied it, so compare the scores with training's validation scores as well.
+
+Each sampler bills from when it's created until the script deactivates it on the way
+out. Expect each sampler to take 10 to 20 minutes to start. The 200-row smoke
+validation scores in seconds once the sampler is up.
+
+On a smoke run's adapter, the served numbers matched the trainer's validation on the
+same 200 rows:
+
+| | `loss` | `nll` | `brier` | `accuracy` |
+|---|---:|---:|---:|---:|
+| Base, trainer | 0.6816 | 0.6058 | 0.0759 | 91.5% |
+| Base, sampler | 0.6818 | 0.6060 | 0.0757 | 91.0% |
+| Adapter, trainer | 0.5301 | 0.4716 | 0.0585 | 92.5% |
+| Adapter, sampler | 0.5312 | 0.4722 | 0.0590 | 92.5% |
+
+The base model's accuracy differs by one row, whose top two options are nearly tied.
+
 ## How it works
 
 `make_data.py` downloads

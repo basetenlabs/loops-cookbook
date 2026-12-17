@@ -54,8 +54,8 @@ async def attach(
                 status = sandbox.status
                 if deployed(status):
                     break
-                read, sandbox = sandbox, None
-                await close_clients(read)
+                await close_clients(sandbox)
+                sandbox = None
                 if status in DEAD:
                     raise ProvisioningFailure(
                         f"Blaxel sandbox {resource.name} entered {status}",
