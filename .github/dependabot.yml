@@ -7,8 +7,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # The ci prefix gets the PR the maintenance label from pr-labels, so Dependabot
+    # adds no labels of its own.
     commit-message:
       prefix: ci
+    labels: []
     groups:
       actions:
         patterns: ["*"]

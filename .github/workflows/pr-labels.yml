@@ -1,9 +1,9 @@
 name: pr-labels
 # Labels each PR from the type in its title, so that the release notes group it
-# (.github/release.yml). feat is enhancement, fix is bug, docs is documentation, and
-# every other type is maintenance. A "!" adds breaking. When the title changes, the
-# old type labels go. Area labels are set by hand and left alone. A PR in a stack
-# targets the branch below it, so this runs on PRs into any branch.
+# (.github/release.yml). feat is enhancement, fix is bug, perf is performance, docs is
+# documentation, and every other type is maintenance. A "!" adds breaking. When the
+# title changes, the old type labels go, and other labels are left alone. A PR in a
+# stack targets the branch below it, so this runs on PRs into any branch.
 #
 # GitHub blocks pull_request_target on public repositories, so this runs on
 # pull_request. That event gives a PR from a fork a read-only token, which can't add
@@ -27,12 +27,13 @@ jobs:
           NUMBER: ${{ github.event.pull_request.number }}
           TITLE: ${{ github.event.pull_request.title }}
         run: |
-          type_labels=(breaking enhancement bug documentation maintenance)
+          type_labels=(breaking enhancement bug performance documentation maintenance)
           want=()
           if [[ "$TITLE" =~ ^([a-z]+)(\([^\)]*\))?(!)?:\  ]]; then
             case "${BASH_REMATCH[1]}" in
               feat) want+=(enhancement) ;;
               fix) want+=(bug) ;;
+              perf) want+=(performance) ;;
               docs) want+=(documentation) ;;
               *) want+=(maintenance) ;;
             esac
