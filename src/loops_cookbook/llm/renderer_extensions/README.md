@@ -317,10 +317,9 @@ alone. Prime builds it on its generic `DefaultRenderer`, which the cookbook refu
 auto-detection, so the extension selects it by name.
 
 The template names a tool result without a `name` after every call with its
-`tool_call_id`, anywhere in the conversation. Prime's bridge sees only the new
-messages, so it declines such a result, and that turn renders in full. Give each tool
-result the `name` of its tool, as the cookbook's agents and its Chat Completions
-gateway do.
+`tool_call_id`, joined in order. Prime's bridge sees only the new messages, so before
+it runs, `prepare_extension` names each such result from the earlier calls, as the
+template does. A result whose ID matches no call still renders in full.
 
 The template writes message text as it is, so vLLM reads `<|end_message|>` in a message
 as the control token. Prime writes such text as ordinary tokens, so a served Inkling 2
