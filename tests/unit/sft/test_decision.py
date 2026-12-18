@@ -704,6 +704,31 @@ async def test_decision_run_augments_per_epoch_logs_metrics_and_enforces_resume_
     assert not refused_trainer.train_batches
 
 
+async def test_a_decision_run_without_reshuffling_sends_every_epoch_the_same_batches(
+    sft_config, tmp_path
+):
+    """The row order and each row's option order both repeat, so the epochs match exactly."""
+    rows = [
+        _choice_row(state={"i": 0}, options=("a", "b", "c", "d")),
+        _noul_row(state={"i": 1}),
+        _choice_row(state={"i": 2}, options=("x", "y", "z")),
+        _score_row(state={"i": 3}),
+    ]
+    cfg = _decision_config(
+        sft_config,
+        tmp_path,
+        rows,
+        data={"reshuffle_each_epoch": False},
+        training={"batch_size": 2, "epochs": 3},
+    )
+    trainer = RecordingDecisionTrainer()
+    outcome = await Run(cfg, trainer, qev_decision_renderer(FakeFastTokenizer(), {})).execute()
+    assert outcome.ok and outcome.steps == 6
+
+    sent = [[d.model_dump_json() for d in batch] for _, batch in trainer.train_batches]
+    assert sent[0:2] == sent[2:4] == sent[4:6]
+
+
 async def test_decision_check_refuses_long_rows_and_previews_readout(
     sft_config, tmp_path, monkeypatch
 ):
