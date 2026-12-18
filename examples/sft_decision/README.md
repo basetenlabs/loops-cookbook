@@ -79,10 +79,6 @@ probabilities to `evaluation.json` beside the script. It writes the file after e
 model, so a failure on the adapter keeps the base model's scores. Pass `--limit N` to
 read only the first `N` validation rows.
 
-The script also prints `boundary_echoed`, the number of replies that echoed the
-boundary back. An echo shows that the boundary reached the sampler. It doesn't show how
-the sampler applied it, so compare the scores with training's validation scores as well.
-
 Each sampler bills from when it's created until the script deactivates it on the way
 out. Expect each sampler to take 10 to 20 minutes to start. The 200-row smoke
 validation scores in seconds once the sampler is up.
