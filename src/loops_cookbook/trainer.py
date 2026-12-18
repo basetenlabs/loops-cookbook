@@ -116,7 +116,7 @@ async def _fetch_capabilities(
     """Query ``GET /v1/loops/capabilities``, scoped to ``use_case`` when one is given.
 
     Without a use case, Loops answers for RL, which leaves out models that only train.
-    ``baseten-loops`` 0.39's ``get_server_capabilities_async`` cannot pass one.
+    The SDK's ``get_server_capabilities_async`` cannot pass a use case.
     """
     if use_case is None:
         return await service.get_server_capabilities_async()

@@ -268,11 +268,9 @@ class Trainer(LoopsTrainer):
     def _check_lengths(self, datums: list[Datum]) -> None:
         """Refuse a sequence longer than the run's sequence budget.
 
-        The check is per *datum*, not per batch, because ``max_seq_len`` bounds one
-        sequence. Splitting a large batch is left to the SDK. It splits ``data`` when the
-        request body would exceed its 24 MiB cap, and it dispatches one op per chunk.
-        The trainer accumulates gradients across those calls until ``optim_step``, so
-        split calls are mathematically equivalent to one.
+        The ``max_seq_len`` setting bounds each datum. The SDK splits large batches
+        into requests that fit its request-size limit, which defaults to 40 MiB.
+        The trainer accumulates gradients across those requests until ``optim_step``.
         """
         budget = self.config.model.max_seq_len
         if budget is None:
