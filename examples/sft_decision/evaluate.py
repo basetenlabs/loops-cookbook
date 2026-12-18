@@ -14,9 +14,8 @@ Run it with the adapter a run saved. The run's log names the run and its last up
         --adapter bt://loops:<run id>/sampler_weights/step-<N>
 
 Each request asks for the option labels' logprobs (`logprob_token_ids`) and passes the
-prompt's state/question boundary (`vllm_xargs["decision_prefix_len"]`), so the sampler
-can attend over the prompt the way the trainer does. A reply echoes the boundary when
-it reached the sampler, and `boundary_echoed` counts those replies. The sampler reports
+prompt's state/question boundary (`vllm_xargs["prefix_lm_len"]`), so the sampler
+can attend over the prompt the way the trainer does. The sampler reports
 processed logprobs, so every request samples at temperature 1 with no truncation.
 
 Both samplers bill while they are up, and the script deactivates them on the way out.
@@ -55,8 +54,7 @@ from loops_cookbook.sft.cli import load_config
 HERE = Path(__file__).resolve().parent
 
 
-async def read_out(sampler, prompt: DecisionPrompt) -> tuple[np.ndarray, bool]:
-    """Return the option logprobs at the final prompt position, and whether the boundary was echoed."""
+async def read_out(sampler, prompt: DecisionPrompt) -> np.ndarray:
     params = SamplingParams(
         max_tokens=1,
         temperature=1.0,
@@ -64,15 +62,12 @@ async def read_out(sampler, prompt: DecisionPrompt) -> tuple[np.ndarray, bool]:
         top_k=-1,
         min_p=0.0,
         logprob_token_ids=list(prompt.slot_ids),
-        vllm_xargs={"decision_prefix_len": prompt.prefix_len},
+        vllm_xargs={"prefix_lm_len": prompt.prefix_len},
     )
     response = await sampler.sample_async(ModelInput.from_ints(list(prompt.input_ids)), 1, params)
     (sequence,) = response.sequences
-    # The SDK refuses a reply that lacks any requested id, so every option is present.
     row = sequence.top_logprobs[0]
-    return np.array([row[token] for token in prompt.slot_ids]), (
-        response.decision_prefix_len is not None
-    )
+    return np.array([row[token] for token in prompt.slot_ids])
 
 
 async def evaluate(label: str, sampler, cases, *, brier_weight: float, concurrency: int):
@@ -82,18 +77,16 @@ async def evaluate(label: str, sampler, cases, *, brier_weight: float, concurren
         async with limit:
             return await read_out(sampler, case[1])
 
-    # A failed row cancels the rest and waits for them, so no request outlives the sampler.
     async with asyncio.TaskGroup() as group:
         tasks = [group.create_task(one(case)) for case in cases]
     results = [task.result() for task in tasks]
     readouts = [
         (logprobs, np.array(prompt.target))
-        for (_, prompt), (logprobs, _) in zip(cases, results, strict=True)
+        for (_, prompt), logprobs in zip(cases, results, strict=True)
     ]
     scored = score_readouts(readouts, brier_weight=brier_weight, with_ece=True)
-    echoed = sum(confirmed for _, confirmed in results)
     records = []
-    for (name, prompt), (logprobs, _) in zip(cases, results, strict=True):
+    for (name, prompt), logprobs in zip(cases, results, strict=True):
         probs = np.exp(logprobs - np.logaddexp.reduce(logprobs))
         records.append(
             {
@@ -110,7 +103,6 @@ async def evaluate(label: str, sampler, cases, *, brier_weight: float, concurren
         "brier": scored.brier,
         "accuracy": scored.accuracy,
         "ece": scored.ece,
-        "boundary_echoed": f"{echoed}/{len(cases)}",
     }
     return summary, records
 
