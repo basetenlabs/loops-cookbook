@@ -124,16 +124,26 @@ def template_ids(tokenizer, messages, tools=None, *, add_generation_prompt=True,
     return tokenizer.encode(text, add_special_tokens=False)
 
 
-@pytest.mark.parametrize(
-    ("history", "tools", "options", "generation"),
-    list(itertools.product(HISTORIES, [None, TOOLS], OPTIONS, [True, False])),
-)
-def test_prompts_are_the_templates_tokens(deepseek_v41, history, tools, options, generation):
+@pytest.fixture(scope="module", params=OPTIONS)
+def template_renderer(deepseek_v41, request):
+    """Build the 1214 tokenizer copy once per set of template options."""
     _, tokenizer, _ = deepseek_v41
+    renderer = create_renderer(
+        tokenizer.name_or_path, tokenizer=tokenizer, chat_template_kwargs=request.param
+    )
+    return renderer._renderer, request.param
+
+
+@pytest.mark.parametrize(
+    ("history", "tools", "generation"),
+    list(itertools.product(HISTORIES, [None, TOOLS], [True, False])),
+)
+def test_prompts_are_the_templates_tokens(
+    deepseek_v41, template_renderer, history, tools, generation
+):
+    _, tokenizer, _ = deepseek_v41
+    inner, options = template_renderer
     original = deepcopy(history)
-    inner = create_renderer(
-        tokenizer.name_or_path, tokenizer=tokenizer, chat_template_kwargs=options
-    )._renderer
     rendered = inner.render(history, tools=tools, add_generation_prompt=generation)
     expected = template_ids(tokenizer, history, tools, add_generation_prompt=generation, **options)
     assert rendered.token_ids == expected
@@ -314,9 +324,13 @@ def test_the_bridge_extends_the_sampled_turn_as_a_full_render(
         assert result is None
 
 
-def test_the_bridge_closes_a_turn_cut_off_in_its_reasoning(deepseek_v41):
+@pytest.fixture(scope="module", name="renderer")
+def default_renderer(deepseek_v41):
     _, tokenizer, _ = deepseek_v41
-    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+    return create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+
+
+def test_the_bridge_closes_a_turn_cut_off_in_its_reasoning(renderer):
     history = HISTORIES[2][:1]
     prompt = renderer.render(history, TOOLS)
     cut = renderer.tokenize("I am still thinking")
@@ -333,9 +347,7 @@ def test_the_bridge_closes_a_turn_cut_off_in_its_reasoning(deepseek_v41):
     assert result is not None and result.ids == full.ids
 
 
-def test_the_parser_reads_back_what_the_template_wrote(deepseek_v41):
-    _, tokenizer, _ = deepseek_v41
-    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+def test_the_parser_reads_back_what_the_template_wrote(renderer):
     history = HISTORIES[2][:1]
     assistant = {
         "role": "assistant",
@@ -360,9 +372,7 @@ def test_the_parser_reads_back_what_the_template_wrote(deepseek_v41):
     assert [call.status for call in parsed.tool_calls] == ["ok", "ok", "ok"]
 
 
-def test_the_parser_reports_a_call_it_cannot_read_whole(deepseek_v41):
-    _, tokenizer, _ = deepseek_v41
-    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+def test_the_parser_reports_a_call_it_cannot_read_whole(renderer):
     history = HISTORIES[2][:1]
     prompt = renderer.render(history, TOOLS)
     unknown = renderer.tokenize(
@@ -396,9 +406,7 @@ P = "｜DSML｜ parameter"
         pytest.param(f'<{P} name="" string="true">x</{P}>', id="empty name"),
     ],
 )
-def test_the_parser_never_reads_overrun_markup_as_a_call(deepseek_v41, parameters):
-    _, tokenizer, _ = deepseek_v41
-    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+def test_the_parser_never_reads_overrun_markup_as_a_call(renderer, parameters):
     prompt = renderer.render(HISTORIES[2][:1], TOOLS)
     completion = renderer.tokenize(
         f'r</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="bash">\n{parameters}\n'
@@ -432,15 +440,13 @@ REFUSED = [
 
 
 @pytest.mark.parametrize("history", REFUSED)
-def test_what_agents_do_not_send_is_refused(deepseek_v41, history):
-    _, tokenizer, _ = deepseek_v41
-    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+def test_what_agents_do_not_send_is_refused(renderer, history):
     with pytest.raises(RenderingError):
         renderer.render(history)
 
 
 @pytest.mark.parametrize("seed", range(100))
-def test_random_calls_parse_back_to_themselves(deepseek_v41, seed):
+def test_random_calls_parse_back_to_themselves(deepseek_v41, renderer, seed):
     """Arguments of every schema shape, written by the template, read back with their types.
 
     The template flags each value as a string or not, so a string reads back as a string
@@ -450,7 +456,6 @@ def test_random_calls_parse_back_to_themselves(deepseek_v41, seed):
     from .test_tool_argument_round_trip import random_arguments, same
 
     _, tokenizer, _ = deepseek_v41
-    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
     arguments = random_arguments(random.Random(seed), ("｜DSML｜",))
     history = [{"role": "user", "content": "Go."}]
     assistant = {

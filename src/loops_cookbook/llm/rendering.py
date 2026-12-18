@@ -12,7 +12,7 @@ from typing import Literal, Protocol, TypedDict
 from baseten.loops.models import ModelInput
 from renderers.base import ParsedToolCall, ToolCallParseStatus
 
-from loops_cookbook.evidence import JsonValue, TokenSpan
+from loops_cookbook.evidence import JsonValue, TokenSpan, token_array
 
 # Message values stay open, because content parts carry image bytes or PIL images as
 # well as JSON. The selected renderer checks them.
@@ -183,7 +183,7 @@ class RenderedPrompt:
     def text(cls, ids: Sequence[int]) -> RenderedPrompt:
         """Build a text-only prompt from its token IDs."""
         ids = token_ids(ids)
-        return cls(ids, ModelInput.from_ints(list(ids)))
+        return cls(ids, ModelInput.from_ints(token_array(ids)))
 
 
 @dataclass(frozen=True, slots=True)
