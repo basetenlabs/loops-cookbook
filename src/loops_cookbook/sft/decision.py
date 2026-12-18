@@ -418,9 +418,9 @@ class DecisionSequence:
     """One validated, canonically rendered decision row.
 
     Its canonical prompt tokens are packed like ``SupervisedSequence``. When ``example``
-    is kept (for training rows), each epoch re-renders the row with a seeded RNG so
-    option-order and state-format augmentations vary across epochs while staying
-    reproducible on resume.
+    is kept (for training rows), each epoch re-renders the row with a seeded RNG. By
+    default, the option-order and state-format augmentations then vary across epochs
+    while staying reproducible on resume.
     """
 
     row: str

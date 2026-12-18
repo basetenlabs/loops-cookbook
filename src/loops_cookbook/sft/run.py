@@ -503,10 +503,12 @@ class Schedule:
     sequences: int
     training: TrainingSettings
     shuffle_seed: int
+    reshuffle_each_epoch: bool = True
 
     @classmethod
     def of(cls, sequences: int, config: Config) -> Schedule:
-        return cls(sequences, config.training, config.data.shuffle_seed)
+        data = config.data
+        return cls(sequences, config.training, data.shuffle_seed, data.reshuffle_each_epoch)
 
     @property
     def steps_per_epoch(self) -> int:
@@ -552,15 +554,23 @@ class Schedule:
             )
         return f"Raise {' and '.join(self._binding())} to train more"
 
+    def shuffle_epoch(self, step: int) -> int:
+        """Return the epoch whose randomness ``step`` uses.
+
+        Without reshuffling, every epoch repeats epoch 0, so it trains on the same rows in
+        the same order, rendered the same way.
+        """
+        return step // self.steps_per_epoch if self.reshuffle_each_epoch else 0
+
     def batch(self, step: int) -> list[int]:
         """Return the sequence indices for ``step``.
 
-        Epoch ``e`` is a shuffle seeded with ``seed + e``, so a resumed run picks up the
-        order where it stopped.
+        The order is shuffled with the seed ``shuffle_seed`` plus the shuffle epoch, so a
+        resumed run picks up the order where it stopped.
         """
-        epoch, position = divmod(step, self.steps_per_epoch)
+        position = step % self.steps_per_epoch
         order = list(range(self.sequences))
-        random.Random(self.shuffle_seed + epoch).shuffle(order)
+        random.Random(self.shuffle_seed + self.shuffle_epoch(step)).shuffle(order)
         size = self.training.batch_size
         return order[position * size : (position + 1) * size]
 
@@ -591,6 +601,7 @@ class Schedule:
         contract: dict[str, Any] = {
             "batch_size": training.batch_size,
             "shuffle_seed": self.shuffle_seed,
+            "reshuffle_each_epoch": self.reshuffle_each_epoch,
             "learning_rate": training.learning_rate,
             "lr_schedule": training.lr_schedule,
             "warmup_steps": training.warmup_steps,
@@ -757,7 +768,10 @@ def check_resume(resume: Manifest, data_digest: str, schedule: Schedule) -> None
             "checkpoint was written. A resume trains exactly what the run trained, so "
             "start a new run"
         )
-    recorded, now = resume.schedule, schedule.contract()
+    # A manifest written before reshuffle_each_epoch existed records a run that
+    # reshuffled every epoch.
+    recorded = {"reshuffle_each_epoch": True} | resume.schedule
+    now = schedule.contract()
     changed = sorted(
         name for name in recorded.keys() | now.keys() if recorded.get(name) != now.get(name)
     )
@@ -925,7 +939,6 @@ class Run:
                 indices = schedule.batch(step)
                 if is_decision:
                     assert decision_renderer is not None
-                    epoch_index = step // schedule.steps_per_epoch
                     batch = await see_through(
                         in_thread(
                             render_decision_batch,
@@ -933,7 +946,7 @@ class Run:
                             indices,
                             decision_renderer,  # pyright: ignore[reportArgumentType]
                             seed=config.data.shuffle_seed,
-                            epoch=epoch_index,
+                            epoch=schedule.shuffle_epoch(step),
                             max_seq_len=config.model.max_seq_len,
                         )
                     )

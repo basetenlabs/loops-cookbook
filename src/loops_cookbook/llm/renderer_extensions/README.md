@@ -70,7 +70,7 @@ and one holding anything but complete, distinctly keyed arguments is
 
 The encoder keeps every turn's reasoning, so the extension never drops it. Tool results
 are ordered by the previous turn's call IDs, as the encoder orders them. The format
-writes no call IDs, so the agent's history supplies them. A result without a name takes
+writes no call IDs, so the client supplies them. A result without a name takes
 the name of the call in its position. Before the bridge runs, `prepare_extension`
 applies that ordering to the new results. The bridge keeps the sampled turn, adds
 `<|end_of_msg|>` to a turn cut off at the token limit, and declines unless every new
@@ -288,10 +288,10 @@ new commit, move to the Prime release that pins it, and run the contract tests.
 Qwen4 sorts consecutive tool results by the IDs of the calls that the previous
 assistant turn made. Prime's bridge declines several new tool results unless it gets
 those IDs. `PrimeRenderer.bridge` passes them, from the previous assistant message, to
-every Prime renderer that sets `supports_previous_tool_call_ids`. Qwen4's format writes
-no call IDs, so a parsed turn has none. The adapter then passes an empty list: a full
-render can't sort those results by call and keeps them in the order given, and so
-does the bridge.
+every Prime renderer that sets `supports_previous_tool_call_ids`. The client
+assigns the IDs because Qwen4 writes none. If you use the renderer directly and pass
+a turn without IDs, the adapter passes an empty list. Both the full render and the
+bridge then keep the results in the order you gave them.
 
 Because Qwen4 can emit tool results in a different order from the history, their
 images can come out of history order too. Prime's `mm_items` hold processed pixels,
@@ -317,10 +317,9 @@ alone. Prime builds it on its generic `DefaultRenderer`, which the cookbook refu
 auto-detection, so the extension selects it by name.
 
 The template names a tool result without a `name` after every call with its
-`tool_call_id`, anywhere in the conversation. Prime's bridge sees only the new
-messages, so it declines such a result, and that turn renders in full. Give each tool
-result the `name` of its tool, as the cookbook's agents and its Chat Completions
-gateway do.
+`tool_call_id`, joined in order. Prime's bridge sees only the new messages, so before
+it runs, `prepare_extension` names each such result from the earlier calls, as the
+template does. A result whose ID matches no call still renders in full.
 
 The template writes message text as it is, so vLLM reads `<|end_message|>` in a message
 as the control token. Prime writes such text as ordinary tokens, so a served Inkling 2

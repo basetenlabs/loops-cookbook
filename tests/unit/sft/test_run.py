@@ -60,8 +60,9 @@ def records(run):
 # --- schedule --------------------------------------------------------------------
 
 
-def test_each_epoch_trains_every_sequence_once_in_its_own_order(sft_config):
-    schedule = Schedule.of(10, sft_config(training={"batch_size": 4, "epochs": 3}))
+def test_each_epoch_trains_every_sequence_once_in_its_own_order_by_default(sft_config):
+    config = sft_config(training={"batch_size": 4, "epochs": 3})
+    schedule = Schedule.of(10, config)
     assert (schedule.steps_per_epoch, schedule.total_steps) == (3, 9)
     epochs = [
         [index for step in range(epoch * 3, epoch * 3 + 3) for index in schedule.batch(step)]
@@ -69,9 +70,22 @@ def test_each_epoch_trains_every_sequence_once_in_its_own_order(sft_config):
     ]
     assert all(sorted(order) == list(range(10)) for order in epochs)
     assert epochs[0] != epochs[1]
-    assert Schedule.of(10, sft_config(training={"batch_size": 4, "epochs": 3})).batch(
-        4
-    ) == schedule.batch(4)
+    assert Schedule.of(10, config).batch(4) == schedule.batch(4)
+
+
+def test_without_reshuffling_every_epoch_trains_in_the_same_order(sft_config):
+    schedule = Schedule.of(
+        10,
+        sft_config(training={"batch_size": 4, "epochs": 3}, data={"reshuffle_each_epoch": False}),
+    )
+    epochs = [
+        [index for step in range(epoch * 3, epoch * 3 + 3) for index in schedule.batch(step)]
+        for epoch in range(3)
+    ]
+    assert sorted(epochs[0]) == list(range(10))
+    assert epochs[0] == epochs[1] == epochs[2]
+    reshuffled = Schedule.of(10, sft_config(training={"batch_size": 4, "epochs": 3}))
+    assert epochs[0] == [index for step in range(3) for index in reshuffled.batch(step)]
 
 
 @pytest.mark.parametrize(("max_steps", "total"), [(2, 2), (0, 9)], ids=["mid_epoch", "no_limit"])
@@ -557,8 +571,8 @@ async def test_a_failure_after_the_update_was_kept_needs_no_last_gasp(sft_config
 
 @pytest.mark.parametrize(
     ("training", "data"),
-    [({"batch_size": 2}, {}), ({}, {"shuffle_seed": 7})],
-    ids=["batch size", "shuffle seed"],
+    [({"batch_size": 2}, {}), ({}, {"shuffle_seed": 7}), ({}, {"reshuffle_each_epoch": False})],
+    ids=["batch size", "shuffle seed", "reshuffle each epoch"],
 )
 async def test_resume_refuses_a_different_order_of_the_same_data(
     sft_config, manifest_after, training, data
@@ -570,6 +584,27 @@ async def test_resume_refuses_a_different_order_of_the_same_data(
     outcome = await resumed.execute()
     assert not outcome.ok and "which sequences each update trains" in outcome.reason
     assert trainer.updates == []
+
+
+async def test_a_manifest_from_before_the_setting_resumes_as_a_reshuffling_run(
+    sft_config, manifest_after
+):
+    """Runs saved before reshuffle_each_epoch existed shuffled each epoch with seed + e."""
+    manifest = await manifest_after(1)
+    saved = json.loads(manifest.read_text())
+    del saved["schedule"]["reshuffle_each_epoch"]
+    manifest.write_text(json.dumps(saved))
+
+    refused, trainer = run_with(
+        sft_config(training={"resume_from": str(manifest)}, data={"reshuffle_each_epoch": False})
+    )
+    outcome = await refused.execute()
+    assert not outcome.ok and "reshuffle_each_epoch" in outcome.reason
+    assert trainer.updates == []
+
+    resumed, trainer = run_with(sft_config(training={"resume_from": str(manifest)}))
+    assert (await resumed.execute()).ok
+    assert trainer.updates
 
 
 @pytest.mark.parametrize("scope", ["dedicated", "serverless"])

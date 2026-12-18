@@ -12,11 +12,10 @@ The inference engine widens that one ``<|unused_200054|>`` to one per 40-pixel p
 module lets Prime render the template's tokens, then widens each image's pad to that
 count and reports where the pads sit.
 
-The template names a tool result after the calls with its ``tool_call_id``, anywhere in
-the conversation. Prime's bridge sees only the new messages, so it declines a tool
-result without a ``name``, and that turn renders in full. Give each tool result the
-``name`` of the tool it answers, as the cookbook's agents and its Chat Completions
-gateway do.
+The template names a tool result without a ``name`` after the calls with its
+``tool_call_id``. Prime's bridge sees only the new messages, so before it runs,
+``prepare_extension`` names each such result from the earlier calls, as the template
+does. A result whose ID matches no call still renders in full.
 """
 
 from __future__ import annotations
@@ -74,7 +73,8 @@ def renderer(tokenizer, chat_template_kwargs):
         Inkling2RendererConfig(),
         chat_template_kwargs=options.model_dump(exclude_none=True),
     )
-    return PrimeRenderer(Inkling2ImageRenderer(tokenizer, prime.config))
+    built = Inkling2ImageRenderer(tokenizer, prime.config)
+    return PrimeRenderer(built, prepare_extension=built.prepare_extension)
 
 
 class Inkling2ImageRenderer(Inkling2Renderer):
@@ -137,6 +137,28 @@ class Inkling2ImageRenderer(Inkling2Renderer):
         return mask
 
     # --- rendering and bridging --------------------------------------------------------
+
+    def prepare_extension(self, previous_messages, new_messages, tools):
+        """Name each nameless tool result by its ``tool_call_id``, as the template does.
+
+        The template joins the names of every call with that ID, in order. A result
+        whose ID matches no call keeps no name, so the bridge declines it.
+        """
+        del tools  # the template names a result from the calls, not the declarations
+        names: dict[str, list[str]] = {}
+        for message in previous_messages:
+            if message.get("role") != "assistant":
+                continue
+            for call in message.get("tool_calls") or []:
+                if call_id := call.get("id"):
+                    names.setdefault(call_id, []).append(call["function"]["name"])
+        prepared = []
+        for message in new_messages:
+            called = names.get(message.get("tool_call_id") or "")
+            if message.get("role") == "tool" and not message.get("name") and called:
+                message = {**message, "name": "".join(called)}
+            prepared.append(message)
+        return prepared
 
     def render(self, messages, *, tools=None, add_generation_prompt=False) -> RenderedTokens:
         messages = _typed(messages)
