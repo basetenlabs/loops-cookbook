@@ -36,7 +36,6 @@ from loops_cookbook.evidence import (
     AttemptIdentity,
     JsonValue,
     Logprobs,
-    Rollout,
     Sample,
     TaskRef,
     TokenSpan,
@@ -528,6 +527,10 @@ class ScoredBatch:
     unscored_datums: int | None = None
     # Each contributing rollout adds its oldest trained version once, even across several rows.
     trained_min_versions: tuple[int, ...] = ()
+    # Rollouts in the baseline add to this count when they produce no training rows.
+    untrained_rollouts: int = 0
+    # Contributing rollouts add to this count when their trained generations span policies.
+    mixed_policy_rollouts: int = 0
 
 
 def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[ScoredBatch]:
@@ -540,7 +543,7 @@ def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[Scor
     score_centered = training is not None and training.score_centered
     kl_weights = training is not None and training.kl_coeff > 0
     rows_by_group, rewards, advs, versions, trained_min_versions = [], [], [], [], []
-    forked = unscored = 0
+    forked = unscored = untrained = mixed = 0
     for group in groups:
         group_rewards = [rollout.reward for rollout in group.members]
         if any(reward is None for reward in group_rewards):
@@ -551,6 +554,7 @@ def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[Scor
             if (
                 not rollout.trains
             ):  # Its agent discarded every generation, so it is a baseline only.
+                untrained += 1
                 continue
             chains = rollout.chains
             forked += len(chains) > 1
@@ -563,6 +567,7 @@ def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[Scor
                         _warn_unscored(rollout.identity.rollout_id, chain)
                 if not kept:
                     # Every row is dropped, so the rollout is a baseline only.
+                    untrained += 1
                     continue
                 built = yield from build_rows_in_slices(rollout, advantage, kept)
                 for row, chain in zip(built, kept, strict=True):
@@ -574,6 +579,7 @@ def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[Scor
                 rollout_versions = rollout.policy_versions
             versions.extend(rollout_versions)
             trained_min_versions.append(min(rollout_versions))
+            mixed += len(set(rollout_versions)) > 1
         rows_by_group.append(rows)
         rewards.extend(group_rewards)
         advs.extend(group_advs)
@@ -585,6 +591,8 @@ def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[Scor
         forked,
         unscored if score_centered else None,
         tuple(trained_min_versions),
+        untrained,
+        mixed,
     )
 
 
@@ -623,6 +631,10 @@ class PreparedBatch:
     unscored_datums: int | None = None
     # Each contributing rollout adds its oldest trained version once, even across several rows.
     trained_min_versions: tuple[int, ...] = ()
+    # Rollouts in the baseline add to this count when they produce no training rows.
+    untrained_rollouts: int = 0
+    # Contributing rollouts add to this count when their trained generations span policies.
+    mixed_policy_rollouts: int = 0
 
     def trained(self) -> PreparedBatch:
         """Return this batch's report without its rows, which the trainer has accumulated."""
@@ -676,6 +688,8 @@ def prepare_batch(
         {**trajectory_metrics(selected), **rollout_metrics(selected, limit=metrics_limit)},
         scored.unscored_datums,
         scored.trained_min_versions,
+        scored.untrained_rollouts,
+        scored.mixed_policy_rollouts,
     )
 
 
@@ -711,11 +725,6 @@ def _completion_spread_gauges(groups) -> dict[str, float]:
         "groups/completion_spread_mean_seconds": statistics.fmean(spreads),
         "groups/completion_spread_max_seconds": max(spreads),
     }
-
-
-def mixed_policy_rollouts(rollouts: Sequence[Rollout]) -> int:
-    """Count rollouts whose trainable generations came from more than one policy version."""
-    return sum(len(set(rollout.policy_versions)) > 1 for rollout in rollouts)
 
 
 def _update_gauges(
@@ -772,11 +781,11 @@ def _update_gauges(
     lost = [group.expected - len(group.members) for group in groups]
     gauges["groups/rollouts_lost"] = float(sum(lost))
     gauges["groups/rollouts_lost_max"] = float(max(lost, default=0))
-    # Rollouts in the baseline that train nothing, because their agent discarded every
-    # turn.
-    gauges["trajectory/untrained_rollouts"] = float(sum(not r.trains for r in selected))
+    # Baseline rollouts produce no training rows when their agent discards every turn or
+    # a score-centered loss drops every row.
+    gauges["trajectory/untrained_rollouts"] = float(batch.untrained_rollouts)
     gauges["trajectory/forked_rollouts"] = batch.forked_rollouts
-    gauges["trajectory/mixed_policy_rollouts"] = mixed_policy_rollouts(selected)
+    gauges["trajectory/mixed_policy_rollouts"] = batch.mixed_policy_rollouts
     gauges["r3/routed_datums"] = batch.routed_datums
     gauges["r3/unrecorded_datums"] = batch.unrecorded_datums
     if batch.unscored_datums is not None:

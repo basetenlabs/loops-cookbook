@@ -1,7 +1,10 @@
+from types import SimpleNamespace
+
 import pytest
 from support.builders import make_rollout, make_sample
 
-from loops_cookbook.rl.run import mixed_policy_rollouts
+from loops_cookbook.rl.run import score_batch
+from loops_cookbook.rl.slices import whole
 
 
 @pytest.mark.parametrize(
@@ -24,5 +27,6 @@ def test_a_rollout_is_mixed_when_its_trained_turns_span_policy_versions(versions
             )
         )
         prompt = (*prompt, 2 + i, 50)
-    rollout = make_rollout("t", "g", "r", tuple(samples))
-    assert mixed_policy_rollouts([rollout]) == mixed
+    rollout = make_rollout("t", "g", "r", tuple(samples), reward=1.0)
+    scored = whole(score_batch([SimpleNamespace(members=[rollout])]))
+    assert scored.mixed_policy_rollouts == mixed

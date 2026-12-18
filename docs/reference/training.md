@@ -992,7 +992,7 @@ to Weights & Biases (W&B). The metrics come in these families:
 | `reward/*`, `advantage/*` | The rewards and advantages of each update. |
 | `train/*` | The loss, the tokens, the trained positions and the policy version. |
 | `freshness/*` | The lag and the version span of the batch. |
-| `trajectory/*` | The generations and tokens per rollout. `trajectory/forked_rollouts` counts rollouts that forked. `trajectory/mixed_policy_rollouts` counts rollouts whose trainable generations came from more than one policy version. |
+| `trajectory/*` | The generations and tokens per rollout. `trajectory/forked_rollouts` counts rollouts that forked. `trajectory/mixed_policy_rollouts` counts rollouts whose trained generations came from more than one policy version. |
 | `sampling/stop/<reason>`, `sampling/entropy_estimate` | Why generations stopped, and an estimate of the sampled tokens' entropy. |
 | `optim/*` | The gradient norm, the step time and the throughput, when the SDK returns them. |
 | `loss/*` | A custom loss's own metrics. |
