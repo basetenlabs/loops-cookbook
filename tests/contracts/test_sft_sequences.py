@@ -120,6 +120,7 @@ def build(request, name, **chat_template_kwargs):
 
 
 @pytest.fixture(
+    scope="module",
     params=[
         "qwen",
         "glm",
@@ -130,7 +131,7 @@ def build(request, name, **chat_template_kwargs):
         "kimi",
         "inkling2",
         "muse",
-    ]
+    ],
 )
 def family(request):
     """``(name, renderer, tokenizer)`` for each supported model family."""

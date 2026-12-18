@@ -21,7 +21,6 @@ from pydantic import ConfigDict
 from renderers.base import (
     MultiModalData,
     ParsedToolCall,
-    PlaceholderRange,
     ToolCallParseStatus,
     extract_message_tool_names,
 )
@@ -34,6 +33,7 @@ from loops_cookbook.llm.renderer_extensions.arguments import (
     read_argument,
     tool_parameters,
 )
+from loops_cookbook.llm.renderer_extensions.placeholders import placeholder_runs
 
 IMAGE_TOKEN = "<|image|>"
 IMAGE_START, IMAGE_END = "<|begin_of_image|>", "<|end_of_image|>"
@@ -172,15 +172,8 @@ class GLM53Renderer(GLM51Renderer):
         Also attach the image parts that produced the runs, in the same order. Earlier
         turns, whose parts this call never saw, are marked with empty items.
         """
-        ranges, ids, i = [], rendered.token_ids, 0
-        while i < len(ids):
-            if ids[i] == self._image_token:
-                start = i
-                while i < len(ids) and ids[i] == self._image_token:
-                    i += 1
-                ranges.append(PlaceholderRange(offset=start, length=i - start))
-            else:
-                i += 1
+        ids = rendered.token_ids
+        ranges = placeholder_runs(ids, self._image_token)
         if not ranges:
             return rendered
         if len(seen) > len(ranges):

@@ -308,15 +308,15 @@ def with_score_centering_inputs(
     # with no advantage and no KL weight that position never enters the loss.
     inputs = row.datum.loss_fn_inputs
     length = len(inputs["target_tokens"].data)
-    logprobs = list(inputs["logprobs"].data)
+    logprobs = inputs["logprobs"].data.copy()
     for sample in chain:
         start = len(sample.prompt_ids) - 1
-        logprobs[start : start + len(sample.completion_ids)] = sample.logprobs
+        logprobs[start : start + len(sample.completion_ids)] = logprob_array(sample.logprobs)
     added = {"logprobs": TensorData(data=logprobs, dtype="float32", shape=[length])}
     if kl_weights:
-        weights = [0.0] * length
+        weights = np.zeros(length, np.float32)
         for start, stop in row.actions:
-            weights[start:stop] = [1.0] * (stop - start)
+            weights[start:stop] = 1.0
         added["kl_weights"] = TensorData(data=weights, dtype="float32", shape=[length])
     return row.with_datum(row.datum.model_copy(update={"loss_fn_inputs": {**inputs, **added}}))
 

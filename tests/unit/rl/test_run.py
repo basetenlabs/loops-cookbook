@@ -2113,17 +2113,117 @@ async def test_a_step_reports_its_reward_with_the_unusable_groups_dropped_before
 
 
 def test_lag_gauges_report_the_batch_freshness_distribution():
-    from types import SimpleNamespace
-
     from loops_cookbook.rl.run import _lag_gauges
 
-    rollouts = [SimpleNamespace(minimum_policy_version=v) for v in (6, 6, 5, 4, 2)] + [
-        SimpleNamespace(minimum_policy_version=None)  # sampled nothing trainable
-    ]
-    gauges = _lag_gauges(6, rollouts)
+    gauges = _lag_gauges(6, (6, 6, 5, 4, 2))
     assert gauges["freshness/lag_mean"] == pytest.approx((0 + 0 + 1 + 2 + 4) / 5)
     assert gauges["freshness/lag_p90"] == 4.0
-    assert _lag_gauges(6, []) == {}
+    assert _lag_gauges(6, ()) == {}
+
+
+def test_freshness_gauges_match_only_the_rollouts_and_branches_that_trained():
+    from support.builders import make_config, make_rollout, make_sample
+
+    from loops_cookbook.rl.run import _update_gauges, prepare_batch
+    from loops_cookbook.rl.slices import whole
+    from loops_cookbook.rl.trainer import StepReport
+
+    freshness_keys = (
+        "freshness/lag_mean",
+        "freshness/lag_p90",
+        "freshness/lag_max",
+        "freshness/version_span",
+    )
+
+    def sample(name: str, version: int, *, seq: str | None, conv: str = "c1", prompt=(1, 2)):
+        return make_sample(
+            name,
+            prompt,
+            (3,),
+            (-0.1,),
+            policy_version=version,
+            conversation_id=conv,
+            sequence_id=seq,
+        )
+
+    def run_case(members, *, score_centered: bool = False):
+        settings = make_config(**(SCORE_CENTERED if score_centered else {})).training
+        groups = [
+            SimpleNamespace(
+                members=members, expected=len(members), first_resolved_at=None, completed_at=None
+            )
+        ]
+        batch = whole(prepare_batch(groups, settings))
+        report = StepReport(
+            step=1,
+            policy_version_before=6,
+            policy_version_after=7,
+            groups=1,
+            rollouts=len(members),
+            datums=len(batch.rows),
+            tokens=1,
+            trained_positions=1,
+            loss=0.0,
+            reward_mean=0.5,
+            reward_std=0.5,
+            advantage_abs_mean=0.5,
+            sampled_version_min=min(batch.versions),
+            sampled_version_max=max(batch.versions),
+        )
+        gauges = _update_gauges(report, groups, batch.trained())
+        return {k: gauges[k] for k in freshness_keys}, gauges, batch.versions
+
+    fresh = make_rollout("t", "g", "fresh", (sample("s-fresh", 6, seq="seq-1"),), reward=1.0)
+    older = make_rollout("t", "g", "older", (sample("s-older", 4, seq="seq-2"),), reward=0.0)
+    discarded = dataclasses.replace(
+        make_rollout("t", "g", "discarded", (), reward=0.0), discarded_versions=(2,)
+    )
+    unrecorded = make_rollout("t", "g", "unrecorded", (sample("s-unrec", 2, seq=None),), reward=0.0)
+    forked = make_rollout(
+        "t",
+        "g",
+        "forked",
+        (
+            sample("s-drop", 2, seq=None, conv="c1", prompt=(1, 2)),
+            sample("s-keep-1", 5, seq="seq-3", conv="c2", prompt=(7, 8)),
+            sample("s-keep-2", 6, seq="seq-4", conv="c3", prompt=(9, 10)),
+        ),
+        reward=1.0,
+    )
+
+    # Control: every member contributes rows.
+    freshness, _, versions = run_case([fresh, older])
+    assert versions == [6, 4]
+    assert freshness == {
+        "freshness/lag_mean": pytest.approx(1.0),
+        "freshness/lag_p90": 2.0,
+        "freshness/lag_max": 2.0,
+        "freshness/version_span": 2.0,
+    }
+
+    # Baseline-only rollout whose agent discarded every generation at an older policy version.
+    freshness, _, versions = run_case([fresh, discarded])
+    assert versions == [6]
+    assert freshness == dict.fromkeys(freshness_keys, 0.0)
+
+    # Baseline-only rollout under score centering whose only chain was unrecorded.
+    freshness, gauges, versions = run_case([fresh, unrecorded], score_centered=True)
+    assert versions == [6]
+    assert freshness == dict.fromkeys(freshness_keys, 0.0)
+    assert gauges["score_centering/unscored_datums"] == 1
+
+    # Forked rollout under score centering: dropped branch is excluded, kept rollout counts once
+    # at its oldest trained version (5 -> lag 1 alongside older's lag 2 -> mean 1.5), and span
+    # spans all trained generations (6 - 4 = 2).
+    freshness, gauges, versions = run_case([older, forked], score_centered=True)
+    assert versions == [4, 5, 6]
+    assert freshness == {
+        "freshness/lag_mean": pytest.approx(1.5),
+        "freshness/lag_p90": 2.0,
+        "freshness/lag_max": 2.0,
+        "freshness/version_span": 2.0,
+    }
+    assert gauges["score_centering/unscored_datums"] == 1
 
 
 def test_completion_spread_gauges_measure_how_long_first_finishers_wait():

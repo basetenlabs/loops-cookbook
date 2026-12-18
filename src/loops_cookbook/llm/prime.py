@@ -12,6 +12,7 @@ from jinja2 import TemplateError
 from renderers.inkling import InklingRenderer
 from renderers.inkling2 import Inkling2Renderer
 
+from loops_cookbook.evidence import token_array
 from loops_cookbook.llm.images import (
     image_bytes,
     image_parts,
@@ -31,6 +32,7 @@ from loops_cookbook.llm.rendering import (
     renders_back,
     token_ids,
 )
+from loops_cookbook.llm.structure import plain_copy
 
 # Only these multimodal renderers leave the loop without images, because
 # tests/contracts/test_render_pool.py checks that their text path keeps no state.
@@ -251,7 +253,7 @@ class PrimeRenderer:
             call_ids = _previous_tool_call_ids(previous_messages)
             if call_ids is not None:
                 options["previous_tool_call_ids"] = call_ids
-        previous_input = previous_prompt_input or ModelInput.from_ints(list(prompt_ids))
+        previous_input = previous_prompt_input or ModelInput.from_ints(token_array(prompt_ids))
         # Prime takes lists, so this call is the one place the bridge expands the prefix.
         result = _call(
             self._renderer.bridge_to_next_turn,
@@ -272,7 +274,7 @@ class PrimeRenderer:
         ]
         order = _bridged_order(self._renderer, messages, call_ids)
         images = [image_bytes(part) for part in _rendered_image_parts(result, messages, order)]
-        prefix = previous_input.append(EncodedTextChunk(tokens=list(completion_ids)))
+        prefix = previous_input.append(EncodedTextChunk(tokens=token_array(completion_ids)))
         extension = model_input_from_placeholders(ids[prior:], tail, images)
         return RenderedPrompt(ids, ModelInput(chunks=[*prefix.chunks, *extension.chunks]))
 
@@ -431,7 +433,7 @@ def check_tools(tools: Sequence[Tool], *, namespaces: bool = False) -> list[dict
     spaces: set[str] = set()
     called: set[str] = set()
     for tool in tools:
-        value = deepcopy(dict(tool))
+        value = plain_copy(dict(tool))
         if value.get("type") == "namespace":
             if not namespaces:
                 raise UnsupportedContextError("This renderer does not declare tool namespaces")

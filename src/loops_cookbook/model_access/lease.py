@@ -68,8 +68,8 @@ from loops_cookbook.evidence import (
     TokenBuffers,
     TokenSpan,
     TrajectoryError,
-    compact_ids,
-    compact_logprobs,
+    compact_sampled_ids,
+    compact_sampled_logprobs,
 )
 from loops_cookbook.llm.client import LoopsLLM, Renderers, SamplingPolicy
 from loops_cookbook.llm.rendering import RenderedPrompt, RendererFailure
@@ -519,8 +519,8 @@ class AttemptLease:
                 prompt_ids=prompt_ids,
                 # Pack these straight from the SDK's lists, never as tuples, because a
                 # graded rollout holds them while it waits for training.
-                completion_ids=compact_ids(sequence.tokens),
-                logprobs=compact_logprobs(sequence.logprobs),
+                completion_ids=compact_sampled_ids(sequence.tokens),
+                logprobs=compact_sampled_logprobs(sequence.logprobs),
                 policy_version=version,
                 # The evidence keeps the prompt's chunk structure, not the request's
                 # ModelInput. Its text is read back from the shared span when needed.
