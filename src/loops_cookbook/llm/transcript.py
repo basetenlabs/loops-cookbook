@@ -41,6 +41,7 @@ from pydantic import BaseModel
 from loops_cookbook.evidence import JsonValue, Sample, TrajectoryError
 from loops_cookbook.llm.images import image_bytes, is_image_part, untouched_image
 from loops_cookbook.llm.rendering import ParsedReply
+from loops_cookbook.llm.structure import fingerprint
 
 type Digest = str
 """A ``sha256:<64 lowercase hex>`` digest of an image's bytes or a tool's canonical JSON."""
@@ -212,6 +213,11 @@ class TranscriptRecorder:
         self._images: dict[Digest, TranscriptImage] = {}
         self._tools: dict[Digest, FrozenJson] = {}
         self._recorded: list[_Recorded] = []
+        # Each request resends the whole history, and a resent message spells the same
+        # each time. So a message without images is spelled once, by its fingerprint.
+        # A message that has no fingerprint is spelled every time.
+        self._spellings: dict[bytes, str] = {}
+        self._definitions: dict[bytes, tuple[FrozenJson, Digest]] = {}
         # Requests sent and not yet answered, keyed by identity. Until a reply is
         # recorded, each one is the turn of a generation that never came back.
         self._pending: dict[int, PendingTurn] = {}
@@ -260,20 +266,19 @@ class TranscriptRecorder:
             if pending.unsnapshotted is not None:
                 raise pending.unsnapshotted
             images = _SampledImages(pending.rendered_images)
-            request = tuple(_frozen(message, images) for message in pending.messages)
+            spellings = self._spell(pending.messages, images)
             images.finish()
-            spelled = tuple(_canonical(message) for message in request)
+            spelled = spellings.spelled
             base = self._base(pending, spelled)
             if base is not None:
                 # Reuse the base's own spellings, so every turn of a history shares one copy.
                 spelled = base.spelled + spelled[len(base.spelled) :]
-            definitions = tuple(_frozen(tool, None) for tool in pending.tools)
-            digests = tuple(_digest(_canonical(definition).encode()) for definition in definitions)
+            definitions, digests = self._define(pending.tools)
+            added = spellings.frozen(0 if base is None else len(base.spelled))
         except Exception as error:  # noqa: BLE001 - Recording never raises into the agent.
             problems.append(f"request: {_named(error)}")
         else:
             extends = None if base is None else base.sample_id
-            added = request[0 if base is None else len(base.spelled) :]
             tools = digests
             self._images.update(images.found)
             self._tools.update(zip(tools, definitions, strict=True))
@@ -301,6 +306,48 @@ class TranscriptRecorder:
             )
         )
 
+    def _spell(self, messages: Sequence[object], images: _SampledImages) -> _Spellings:
+        """Freeze each message that is not already spelled, then spell it."""
+        keys = tuple(fingerprint(message) for message in messages)
+        known = tuple(None if key is None else self._spellings.get(key) for key in keys)
+        fresh: dict[int, FrozenJson] = {}
+        imaged: set[int] = set()
+        for index, message in enumerate(messages):
+            if known[index] is None:
+                before = images.taken
+                fresh[index] = _frozen(message, images)
+                if images.taken != before:
+                    imaged.add(index)
+        spelled: list[str] = []
+        for index, text in enumerate(known):
+            if text is None:
+                text = _canonical(fresh[index])
+                key = keys[index]
+                if key is not None and index not in imaged:
+                    self._spellings[key] = text
+            spelled.append(text)
+        return _Spellings(messages, images, fresh, tuple(spelled))
+
+    def _define(self, tools: Sequence[object]) -> tuple[tuple[FrozenJson, ...], tuple[Digest, ...]]:
+        """Return each tool frozen, with the digest of its canonical JSON."""
+        keys = tuple(fingerprint(tool) for tool in tools)
+        known = tuple(None if key is None else self._definitions.get(key) for key in keys)
+        fresh = {
+            index: _frozen(tool, None)
+            for index, (tool, entry) in enumerate(zip(tools, known, strict=True))
+            if entry is None
+        }
+        entries: list[tuple[FrozenJson, Digest]] = []
+        for index, entry in enumerate(known):
+            if entry is None:
+                definition = fresh[index]
+                entry = (definition, _digest(_canonical(definition).encode()))
+                key = keys[index]
+                if key is not None:
+                    self._definitions[key] = entry
+            entries.append(entry)
+        return tuple(d for d, _ in entries), tuple(digest for _, digest in entries)
+
     def _base(self, pending: PendingTurn, spelled: tuple[str, ...]) -> _Recorded | None:
         """Return the earlier turn whose whole request ``spelled`` begins with exactly."""
         for earlier in reversed(self._recorded):
@@ -321,6 +368,26 @@ class TranscriptRecorder:
             _unanswered(pending, images, tools) for pending in self._pending.values()
         )
         return Transcript(tuple(self._turns) + unanswered, FrozenMap(images), FrozenMap(tools))
+
+
+@dataclass(frozen=True, slots=True)
+class _Spellings:
+    """A request's messages with the canonical spelling of each.
+
+    A message that was spelled before is frozen only if the request adds it.
+    """
+
+    messages: Sequence[object]
+    images: _SampledImages
+    fresh: dict[int, FrozenJson]
+    spelled: tuple[str, ...]
+
+    def frozen(self, start: int) -> tuple[FrozenJson, ...]:
+        """Return the frozen messages from ``start`` on."""
+        return tuple(
+            self.fresh[index] if index in self.fresh else _frozen(self.messages[index], self.images)
+            for index in range(start, len(self.messages))
+        )
 
 
 def _unanswered(
@@ -525,6 +592,11 @@ class _SampledImages:
         digest = _digest(data)
         self.found.setdefault(digest, TranscriptImage(data, fmt))
         return digest
+
+    @property
+    def taken(self) -> int:
+        """The number of images handed out so far."""
+        return self._next
 
     def finish(self) -> None:
         """Refuse a rendered history that holds images the request does not."""
