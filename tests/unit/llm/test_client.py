@@ -669,12 +669,74 @@ def _unparsed_then_native(renderer):
     )
 
 
+@pytest.mark.parametrize("id_source", ["parsed", "native", "both"])
+async def test_the_client_copies_calls_and_keeps_the_models_ids(client, id_source):
+    """A renderer can return the same parsed reply for two different samples."""
+    llm, renderer, _ = client
+    original = None if id_source == "native" else "original"
+    calls = (
+        ParsedToolCall(raw="", name="first", arguments={}, id=original),
+        ParsedToolCall(raw="", name="second", arguments={}),
+    )
+    native = {
+        "role": "assistant",
+        "tool_calls": [
+            {"id": "original", "function": {"name": "first", "arguments": {}}},
+            {"function": {"name": "second", "arguments": {}}},
+        ],
+    }
+    if id_source == "parsed":
+        del native["tool_calls"][0]["id"]
+    parsed = ParsedReply("", None, calls, True, native)
+    renderer.parse = lambda *_: parsed
+    chat = llm.conversation()
+    first = await chat.generate(messages=[])
+    second = await chat.generate(messages=[])
+    for reply in (first, second):
+        expected = ["original", f"call_{reply.sample.sample_id}_1"]
+        assert [call.id for call in reply.tool_calls] == expected
+        assert [call["id"] for call in reply.history_message["tool_calls"]] == expected
+    assert first.tool_calls[1].id != second.tool_calls[1].id
+    assert calls[1].id is None
+    assert "id" not in native["tool_calls"][1]
+
+
+@pytest.mark.parametrize(
+    ("parsed_id", "native_id", "expected"),
+    [(None, 7, "call_s1_0"), ("parsed", "native", "parsed")],
+    ids=["non-string native ID", "conflicting IDs"],
+)
+def test_the_agent_and_history_use_the_same_resolved_call_id(parsed_id, native_id, expected):
+    """A tool result that echoes the returned ID must match the call in history."""
+    sample = make_sample("s1", (1,), (2,), (-0.1,), 0)
+    call = ParsedToolCall(raw="", name="lookup", arguments={}, id=parsed_id)
+    native = {"role": "assistant", "tool_calls": [{"id": native_id, "name": "lookup"}]}
+    reply = LLMResponse(sample, ParsedReply("", None, (call,), True, native))
+
+    assert reply.tool_calls[0].id == expected
+    assert reply.native_message["tool_calls"][0]["id"] == expected
+    assert reply.history_message["tool_calls"][0]["id"] == expected
+    assert native["tool_calls"][0]["id"] == native_id
+
+
+async def test_the_client_leaves_an_unmatched_native_call_list_alone(client):
+    """A custom native message can group calls differently from the parser."""
+    llm, renderer, _ = client
+    calls = (ParsedToolCall(raw="", name="lookup", arguments={}),)
+    native = {"role": "assistant", "tool_calls": [{"name": "one"}, {"name": "two"}]}
+    renderer.parse = lambda *_: ParsedReply("", None, calls, True, native)
+    reply = await llm.conversation().generate(messages=[])
+    assert reply.tool_calls[0].id == f"call_{reply.sample.sample_id}_0"
+    assert reply.native_message == native
+
+
 def test_history_message_is_the_native_message_or_the_turn_as_written():
     sample = make_sample("s1", (1,), (2,), (-0.1,), 0)
     native = {"role": "assistant", "content": "hi"}
     assert LLMResponse(sample, ParsedReply("hi", None, (), True, native)).history_message == native
     unparsed = LLMResponse(sample, ParsedReply("let me look", "hmm", UNPARSED, True, None))
     assert unparsed.native_message is None
+    assert [call.id for call in unparsed.tool_calls] == ["call_s1_0", "call_s1_1"]
     assert unparsed.history_message == {
         "role": "assistant",
         "content": "let me look",

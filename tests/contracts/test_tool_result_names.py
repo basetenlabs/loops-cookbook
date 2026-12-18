@@ -9,6 +9,8 @@ new one is added without a case here.
 """
 
 import pytest
+from support.fakes import ScriptedSampler
+from support.leases import direct_llm
 
 from loops_cookbook.llm.factory import COOKBOOK_RENDERERS, create_renderer
 
@@ -109,13 +111,7 @@ def renderer(request):
 def test_a_tool_result_without_a_name_bridges_as_a_named_one(renderer):
     """The bridge names the result from the call it answers, as the template does."""
     first = renderer.render([TASK], TOOLS)
-    turn = renderer.render_conversation([TASK, CALL], TOOLS)
-    # The call as the model samples it: the tokens training marks as generated.
-    completion = tuple(
-        token
-        for token, owner, generated in zip(turn.ids, turn.owners, turn.generated, strict=True)
-        if owner == 1 and generated
-    )
+    completion = _completion(renderer, CALL, TOOLS)
 
     def bridge(result):
         return renderer.bridge(
@@ -132,3 +128,69 @@ def test_a_tool_result_without_a_name_bridges_as_a_named_one(renderer):
     nameless = bridge(NAMELESS)
     assert nameless is not None, "the bridge declines a tool result without a name"
     assert nameless.ids == named.ids
+
+
+def _completion(renderer, message, tools, results=()):
+    """Return the assistant tokens that training marks as generated."""
+    turn = renderer.render_conversation([TASK, message, *results], tools)
+    return tuple(
+        token
+        for token, owner, generated in zip(turn.ids, turn.owners, turn.generated, strict=True)
+        if owner == 1 and generated
+    )
+
+
+async def test_the_client_bridges_results_by_the_ids_it_returned(renderer, monkeypatch):
+    """Answer two calls in reverse order without supplying either tool name."""
+    tools = [
+        *TOOLS,
+        {"type": "function", "function": {**TOOLS[0]["function"], "name": "stat_file"}},
+    ]
+    calls = [
+        {"type": "function", "function": {"name": name, "arguments": {"path": "a.txt"}}}
+        for name in ("read_file", "stat_file")
+    ]
+    assistant = {"role": "assistant", "content": "", "tool_calls": calls}
+    # GLM samples the next role marker, so the template needs the results to close the turn.
+    answers = [
+        {"role": "tool", "name": "read_file", "content": "hello"},
+        {"role": "tool", "name": "stat_file", "content": "12 bytes"},
+    ]
+    completion = _completion(renderer, assistant, tools, answers)
+    sampler = ScriptedSampler(
+        tokens=completion, logprobs=[-0.1] * len(completion), stop_reason="stop"
+    )
+    chat = direct_llm(sampler, renderer).conversation()
+    reply = await chat.generate(messages=[TASK], tools=tools)
+    assert [call.name for call in reply.tool_calls] == ["read_file", "stat_file"]
+    ids = [call.id for call in reply.tool_calls]
+    assert all(ids) and len(set(ids)) == 2
+    native = reply.native_message
+    assert [call["id"] for call in native["tool_calls"]] == ids
+    assert reply.history_message == native
+
+    # Adding IDs to calls and their results in call order must leave the tokens unchanged.
+    named = [
+        {**answer, "tool_call_id": call.id}
+        for answer, call in zip(answers, reply.tool_calls, strict=True)
+    ]
+    without_ids = {**native, "tool_calls": calls}
+    original = renderer.render([TASK, without_ids, *answers], tools)
+    assert renderer.render([TASK, native, *named], tools).ids == original.ids
+
+    results = [
+        {"role": "tool", "tool_call_id": result["tool_call_id"], "content": result["content"]}
+        for result in reversed(named)
+    ]
+    full = renderer.render([TASK, native, *reversed(named)], tools)
+    assert renderer.render([TASK, native, *results], tools).ids == full.ids
+
+    def unexpected_render(*args, **kwargs):
+        pytest.fail("The client rendered the whole history instead of bridging the results.")
+
+    monkeypatch.setattr(renderer, "render", unexpected_render)
+    second = await chat.generate(messages=[TASK, native, *results], tools=tools)
+    prefix = reply.sample.prompt_ids + reply.sample.completion_ids
+    assert second.sample.prompt_ids[: len(prefix)] == prefix
+    tail = second.sample.prompt_ids[len(prefix) :]
+    assert tail and tail == full.ids[-len(tail) :]

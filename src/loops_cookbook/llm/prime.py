@@ -579,9 +579,8 @@ def _previous_tool_call_ids(previous_messages: Sequence[Message]) -> list[str] |
     """Return the IDs of the calls in the last assistant message, in order.
 
     A renderer that sorts tool results by call ID needs them to bridge several results.
-    Some formats, Qwen4's among them, write no call IDs, so a parsed turn has none. The
-    result is then ``[]``: the results can't be sorted by call, so a full render keeps
-    them in the order given, and so does the bridge. The result is ``None`` when the
+    If the caller supplies no IDs, return ``[]``. Both a full render and the bridge
+    then keep the results in the order given. The result is ``None`` when the
     last message isn't an assistant turn with calls, or when only some calls have IDs.
     The renderer then bridges only what it can order without them.
     """

@@ -293,6 +293,14 @@ class Renderer(Protocol):
   as Prime's own do, keeps the message only for an `ok` call. The client treats either
   mismatch as a `RendererFailure`, which fails the attempt. One mismatch is `None` when
   every call is `ok`. The other is a message when some call doesn't render back.
+- The client [assigns an ID](model-access.md#answer-tool-calls) to each call that
+  lacks one. If your template writes IDs into the prompt, return the model's own IDs
+  in `tool_calls` and `native_message`. To share the client's IDs, list one dictionary
+  per call in `native_message["tool_calls"]` in the same order as `tool_calls`.
+  The client uses the parsed call's ID for both calls, even if the native ID differs.
+  If the parsed ID is missing or empty, the client looks for a nonempty string ID
+  on the matching native call. If it finds none, the client generates an ID.
+  The client leaves other native formats and lists of a different length unchanged.
 - The client sends `stop_sequences` with every sampling request. A caller's own stops
   of the same kind, token IDs or strings, are joined with them. When the caller's stops
   are of the other kind, the request carries the caller's stops as given, because one

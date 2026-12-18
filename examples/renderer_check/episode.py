@@ -254,7 +254,7 @@ class RendererCheckEpisode(Episode[CheckTask, CheckOptions]):
                 messages.append(
                     {
                         "role": "tool",
-                        "tool_call_id": call.id or "",
+                        "tool_call_id": call.id,
                         "name": call.name or "",
                         "content": content,
                     }
