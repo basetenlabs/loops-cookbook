@@ -430,16 +430,29 @@ def test_an_image_outside_user_and_tool_messages_is_refused(inkling2_tokenizer, 
         renderer(inkling2_tokenizer).render(messages, TOOLS)
 
 
-def test_a_tool_result_without_a_name_renders_in_full(inkling2_tokenizer):
-    """The template names it from calls the bridge cannot see, so the bridge declines."""
+@pytest.mark.parametrize(("label", "at"), assistant_turns(followed=True))
+def test_tool_results_without_a_name_bridge_to_the_templates_tokens(inkling2_tokenizer, label, at):
+    """The template names a result from the calls with its ID, and so does the bridge."""
+    messages = CONVERSATIONS[label]
+    rest = messages[at + 1 :]
+    new = rest[: next((k for k, m in enumerate(rest) if m["role"] == "assistant"), len(rest))]
+    nameless = [{k: v for k, v in m.items() if k != "name"} for m in new]
+    prompt, reply = sampled(inkling2_tokenizer, messages, at)
+    bridged = bridge(renderer(inkling2_tokenizer), prompt, reply, nameless, messages[: at + 1])
+    assert bridged is not None
+    expected, _ = template(inkling2_tokenizer, [*messages[: at + 1], *nameless])
+    assert list(bridged.ids) == expected
+
+
+def test_a_tool_result_whose_id_matches_no_call_renders_in_full(inkling2_tokenizer):
+    """The template names such a result with no name, which only a full render writes."""
     messages = CONVERSATIONS["a tool cycle"]
     prompt, reply = sampled(inkling2_tokenizer, messages, 2)
-    nameless = {"role": "tool", "tool_call_id": "c1", "content": "a.txt"}
+    orphan = {"role": "tool", "tool_call_id": "unknown", "content": "a.txt"}
     built = renderer(inkling2_tokenizer)
-    assert bridge(built, prompt, reply, [nameless], messages[:3]) is None
-    assert bridge(built, prompt, reply, [{**nameless, "name": "bash"}], messages[:3]) is not None
-    expected, _ = template(inkling2_tokenizer, [*messages[:3], nameless])
-    assert list(built.render([*messages[:3], nameless], TOOLS).ids) == expected
+    assert bridge(built, prompt, reply, [orphan], messages[:3]) is None
+    expected, _ = template(inkling2_tokenizer, [*messages[:3], orphan])
+    assert list(built.render([*messages[:3], orphan], TOOLS).ids) == expected
 
 
 def test_a_turn_cut_off_at_the_token_limit_renders_in_full(inkling2_tokenizer):
