@@ -2226,6 +2226,108 @@ def test_freshness_gauges_match_only_the_rollouts_and_branches_that_trained():
     assert gauges["score_centering/unscored_datums"] == 1
 
 
+def test_trajectory_gauges_reflect_only_the_rollouts_and_branches_that_trained():
+    from support.builders import make_config, make_rollout, make_sample
+
+    from loops_cookbook.rl.run import _update_gauges, prepare_batch
+    from loops_cookbook.rl.slices import whole
+    from loops_cookbook.rl.trainer import StepReport
+
+    def sample(name: str, version: int, *, seq: str | None, conv: str = "c1", prompt=(1, 2)):
+        return make_sample(
+            name,
+            prompt,
+            (3,),
+            (-0.1,),
+            policy_version=version,
+            conversation_id=conv,
+            sequence_id=seq,
+        )
+
+    def run_case(members, *, score_centered: bool = False):
+        settings = make_config(**(SCORE_CENTERED if score_centered else {})).training
+        groups = [
+            SimpleNamespace(
+                members=members, expected=len(members), first_resolved_at=None, completed_at=None
+            )
+        ]
+        batch = whole(prepare_batch(groups, settings))
+        report = StepReport(
+            step=1,
+            policy_version_before=6,
+            policy_version_after=7,
+            groups=1,
+            rollouts=len(members),
+            datums=len(batch.rows),
+            tokens=1,
+            trained_positions=1,
+            loss=0.0,
+            reward_mean=0.5,
+            reward_std=0.5,
+            advantage_abs_mean=0.5,
+            sampled_version_min=min(batch.versions),
+            sampled_version_max=max(batch.versions),
+        )
+        return _update_gauges(report, groups, batch.trained())
+
+    fresh = make_rollout("t", "g", "fresh", (sample("s-fresh", 6, seq="seq-1"),), reward=1.0)
+    discarded = dataclasses.replace(
+        make_rollout("t", "g", "discarded", (), reward=0.0), discarded_versions=(2,)
+    )
+    unrecorded_mixed = make_rollout(
+        "t",
+        "g",
+        "unrecorded-mixed",
+        (
+            sample("s-unrec-1", 2, seq=None, conv="c1", prompt=(1, 2)),
+            sample("s-unrec-2", 5, seq=None, conv="c2", prompt=(7, 8)),
+        ),
+        reward=0.0,
+    )
+    forked_single_kept = make_rollout(
+        "t",
+        "g",
+        "forked-single-kept",
+        (
+            sample("s-drop", 2, seq=None, conv="c1", prompt=(1, 2)),
+            sample("s-keep", 5, seq="seq-2", conv="c2", prompt=(7, 8)),
+        ),
+        reward=0.0,
+    )
+    forked_mixed_kept = make_rollout(
+        "t",
+        "g",
+        "forked-mixed-kept",
+        (
+            sample("s-drop-2", 2, seq=None, conv="c1", prompt=(1, 2)),
+            sample("s-keep-1", 5, seq="seq-3", conv="c2", prompt=(7, 8)),
+            sample("s-keep-2", 6, seq="seq-4", conv="c3", prompt=(9, 10)),
+        ),
+        reward=0.0,
+    )
+
+    # A rollout whose agent discarded every generation counts as untrained.
+    gauges = run_case([fresh, discarded])
+    assert gauges["trajectory/untrained_rollouts"] == 1.0
+    assert gauges["trajectory/mixed_policy_rollouts"] == 0
+
+    # Under score centering, a rollout whose chains are all unrecorded counts as untrained
+    # and does not count as mixed-policy even if its dropped generations span versions.
+    gauges = run_case([fresh, unrecorded_mixed], score_centered=True)
+    assert gauges["trajectory/untrained_rollouts"] == 1.0
+    assert gauges["trajectory/mixed_policy_rollouts"] == 0
+
+    # Dropping an unrecorded branch at another policy version leaves one trained policy.
+    gauges = run_case([fresh, forked_single_kept], score_centered=True)
+    assert gauges["trajectory/untrained_rollouts"] == 0.0
+    assert gauges["trajectory/mixed_policy_rollouts"] == 0
+
+    # Retained branches at different policy versions still count as mixed-policy.
+    gauges = run_case([fresh, forked_mixed_kept], score_centered=True)
+    assert gauges["trajectory/untrained_rollouts"] == 0.0
+    assert gauges["trajectory/mixed_policy_rollouts"] == 1
+
+
 def test_completion_spread_gauges_measure_how_long_first_finishers_wait():
     from types import SimpleNamespace
 
