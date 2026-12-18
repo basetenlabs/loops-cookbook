@@ -526,6 +526,8 @@ class ScoredBatch:
     # Rows that a score-centered loss dropped, because the sampler didn't record one
     # of their generations. It is None for every other loss.
     unscored_datums: int | None = None
+    # Each contributing rollout adds its oldest trained version once, even across several rows.
+    trained_min_versions: tuple[int, ...] = ()
 
 
 def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[ScoredBatch]:
@@ -537,7 +539,7 @@ def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[Scor
     """
     score_centered = training is not None and training.score_centered
     kl_weights = training is not None and training.kl_coeff > 0
-    rows_by_group, rewards, advs, versions = [], [], [], []
+    rows_by_group, rewards, advs, versions, trained_min_versions = [], [], [], [], []
     forked = unscored = 0
     for group in groups:
         group_rewards = [rollout.reward for rollout in group.members]
@@ -566,14 +568,23 @@ def score_batch(groups, training: TrainingSettings | None = None) -> Sliced[Scor
                 for row, chain in zip(built, kept, strict=True):
                     rows.append(with_score_centering_inputs(row, chain, kl_weights=kl_weights))
                     yield
+                rollout_versions = [version for row in built for version in row.policies]
             else:
                 rows.extend((yield from build_rows_in_slices(rollout, advantage, chains)))
-            versions.extend(rollout.policy_versions)
+                rollout_versions = rollout.policy_versions
+            versions.extend(rollout_versions)
+            trained_min_versions.append(min(rollout_versions))
         rows_by_group.append(rows)
         rewards.extend(group_rewards)
         advs.extend(group_advs)
     return ScoredBatch(
-        rows_by_group, rewards, advs, versions, forked, unscored if score_centered else None
+        rows_by_group,
+        rewards,
+        advs,
+        versions,
+        forked,
+        unscored if score_centered else None,
+        tuple(trained_min_versions),
     )
 
 
@@ -610,6 +621,8 @@ class PreparedBatch:
     rollout_gauges: dict[str, float]
     # Rows that a score-centered loss dropped. It is None for every other loss.
     unscored_datums: int | None = None
+    # Each contributing rollout adds its oldest trained version once, even across several rows.
+    trained_min_versions: tuple[int, ...] = ()
 
     def trained(self) -> PreparedBatch:
         """Return this batch's report without its rows, which the trainer has accumulated."""
@@ -662,20 +675,17 @@ def prepare_batch(
         unrecorded,
         {**trajectory_metrics(selected), **rollout_metrics(selected, limit=metrics_limit)},
         scored.unscored_datums,
+        scored.trained_min_versions,
     )
 
 
-def _lag_gauges(policy_version: int, rollouts) -> dict[str, float]:
-    """Report how many updates behind the trainer each trained rollout's oldest generation was.
+def _lag_gauges(policy_version: int, minimum_versions: Sequence[int]) -> dict[str, float]:
+    """Report how many updates behind the trainer each trained rollout's oldest trained generation was.
 
     ``freshness/lag_max`` reports only the worst. The spread says whether a batch is
     mostly fresh with one straggler, or old throughout.
     """
-    lags = sorted(
-        policy_version - rollout.minimum_policy_version
-        for rollout in rollouts
-        if rollout.minimum_policy_version is not None
-    )
+    lags = sorted(policy_version - version for version in minimum_versions)
     if not lags:
         return {}
     return {
@@ -755,7 +765,7 @@ def _update_gauges(
         gauges["reward/group_std_mean"] = statistics.fmean(spreads)
         gauges["reward/group_std_min"] = min(spreads)
         gauges["reward/group_std_max"] = max(spreads)
-    gauges.update(_lag_gauges(report.policy_version_before, selected))
+    gauges.update(_lag_gauges(report.policy_version_before, batch.trained_min_versions))
     gauges.update(_completion_spread_gauges(groups))
     # What each trained group lost before training. GRPO's baseline is over the
     # survivors, so losses bias it.
