@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from loops_cookbook.evidence import TokenSpan
@@ -101,6 +102,19 @@ def test_bridge_extends_a_span_prefix_without_copying_it_to_a_tuple():
     )
     bridged = PrimeRenderer(native).bridge(TokenSpan((1, 2)), (5,), [{"role": "tool"}])
     assert isinstance(bridged.ids, TokenSpan) and bridged.ids == (1, 2, 5, 3, 4)
+    assert bridged.prompt_input.to_ints() == [1, 2, 5, 3, 4]
+
+
+def test_bridge_accepts_object_arrays_of_exact_python_integers():
+    native = SimpleNamespace(
+        bridge_to_next_turn=lambda prompt, completion, *a, **k: SimpleNamespace(
+            token_ids=[*prompt, *completion, 3, 4]
+        )
+    )
+    prompt = np.array([1, 2], dtype=object)
+    completion = np.array([5], dtype=object)
+    bridged = PrimeRenderer(native).bridge(prompt, completion, [{"role": "tool"}])
+    assert bridged.ids == (1, 2, 5, 3, 4)
     assert bridged.prompt_input.to_ints() == [1, 2, 5, 3, 4]
 
 

@@ -71,10 +71,16 @@ DEEPSEEK = [
 ]  # fmt: skip
 
 
-@pytest.mark.parametrize("seed", SEEDS)
-def test_any_deepseek_reply_parses(deepseek_v41, seed):
+@pytest.fixture(scope="module")
+def deepseek_parser(deepseek_v41):
+    """Share the 1214 renderer's private tokenizer copy across all seeds for that model."""
     _, tokenizer, _ = deepseek_v41
-    renderer = create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+    return tokenizer, create_renderer(tokenizer.name_or_path, tokenizer=tokenizer)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_any_deepseek_reply_parses(deepseek_parser, seed):
+    tokenizer, renderer = deepseek_parser
     _never_raises(tokenizer, renderer, DEEPSEEK, ("", "plan</think>\n\n"), seed)
 
 
