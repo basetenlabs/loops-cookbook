@@ -105,8 +105,8 @@ A release is always the head of `main`. To fix a bug in a release, merge the fix
 To publish a pre-release, push a pre-release tag, such as with
 `git tag v0.4.0-alpha.1 && git push origin v0.4.0-alpha.1`. The tag must name a commit
 on `main`, because an upload to PyPI is permanent. That tag builds as version
-`0.4.0a1`, and it is published as a pre-release. A pushed `vX.Y.Z` tag is refused,
-because a release comes only from the release workflow.
+`0.4.0a1`, and it is published as a pre-release. Only a `vX.Y.Z-alpha.N` tag starts
+the workflow on push. To publish a stable release, run the workflow on `main`.
 
 ## Diagrams
 
