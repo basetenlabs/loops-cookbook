@@ -3,9 +3,11 @@
 Loops adds gradients up across forward_backward calls until optim_step. ``sum``
 leaves it at that, Loops' default. ``token_mean`` asks Loops to divide the whole
 loss by the targeted tokens with nonzero float32 advantages, penalty terms included.
-``fixed_budget`` and ``task_mean`` keep the sum and multiply advantages by 1 / D:
-for IS, PPO and CISPO a positive advantage multiplier scales the entire policy
-gradient.
+``fixed_budget`` and ``task_mean`` also ask Loops to divide by those active tokens
+and multiply advantages by ``active / D``. For IS, PPO, CISPO and MIS a positive
+advantage multiplier scales the entire policy gradient, so Loops' division by
+``active`` yields ``1 / D`` while keeping gradient clipping and reported loss and
+gradient norms at their true scale.
 
 This module owns that choice. Group membership and counts refer to the
 whole update, never to a datum, generation, or transport chunk. Prepared rows may
@@ -37,8 +39,8 @@ Check with tests/live/test_trainer_normalization.py before releases.
 
 
 def trainer_averages(training: TrainingSettings) -> bool:
-    """Whether Loops divides this run's loss by its active tokens (``token_mean``)."""
-    return training.loss_aggregation == "token_mean"
+    """Whether Loops divides this run's loss by its active tokens."""
+    return training.loss_aggregation != "sum"
 
 
 def active_positions(datum: Datum) -> int:
@@ -72,8 +74,8 @@ class AggregationReport:
     backend_normalization: str = BUILTIN_NORMALIZATION_CONTRACT
 
     def gauges(self) -> dict[str, float]:
-        # Only the divisions the cookbook makes itself. Under sum and token_mean Loops
-        # reduces, and its own count is optim/num_loss_tokens; the scales are 1 / these.
+        # Only the target denominators the cookbook sets itself. Under sum and
+        # token_mean Loops reduces alone, and its own count is optim/num_loss_tokens.
         values: dict[str, float] = {}
         if self.mode == "fixed_budget":
             assert self.denominator is not None
@@ -125,13 +127,16 @@ def aggregate_loss_in_slices(
         denominator = active if mode == "token_mean" else None
         scales = [1.0] * len(groups)
     else:
+        # Loops divides the update by ``active`` when skip_token_normalization is false,
+        # so scaling advantages by ``active / D`` produces ``1 / D`` while keeping the
+        # trainer's gradient clipping and reported loss and grad_norm at their true scale.
         if mode == "fixed_budget":
             assert training.loss_token_budget is not None  # validated by TrainingSettings
             denominator = training.rollouts_per_step * training.loss_token_budget
-            scales = [1 / denominator] * len(groups)
+            scales = [active / denominator] * len(groups)
         else:
             group_denominators = tuple(len(groups) * count for count in counts)
-            scales = [1 / value for value in group_denominators]
+            scales = [active / value for value in group_denominators]
         rows = []
         for group, scale in zip(groups, scales, strict=True):
             for row in group:

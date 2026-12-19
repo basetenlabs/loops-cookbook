@@ -171,10 +171,10 @@ def reference_aggregate_loss(groups, training):
     else:
         if mode == "fixed_budget":
             denominator = training.rollouts_per_step * training.loss_token_budget
-            scales = [1 / denominator] * len(groups)
+            scales = [active / denominator] * len(groups)
         else:
             group_denominators = tuple(len(groups) * count for count in counts)
-            scales = [1 / value for value in group_denominators]
+            scales = [active / value for value in group_denominators]
         rows = [
             TrainingRow(reference_scale_advantages(row.datum, scale), row.actions, row.policies)
             for group, scale in zip(groups, scales, strict=True)

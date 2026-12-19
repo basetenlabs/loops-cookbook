@@ -870,11 +870,13 @@ rows are recorded or submitted.
 - `sum` and `token_mean` are Loops' own reductions. The rows go to Loops unchanged, and
   every built-in `forward_backward` call states which reduction it wants, through
   `skip_token_normalization`.
-- `fixed_budget` and `task_mean` keep Loops' sum and multiply the advantages by
-  `1 / D`. This works because the `importance_sampling`, `ppo`, `cispo` and `mis` losses are
-  linear in positively scaled advantages. For `fixed_budget`, `D` is the denominator in
-  the table above. For `task_mean`, `D` is the number of groups in the update times the
-  group's `T_g`, so it differs from group to group.
+- `fixed_budget` and `task_mean` also ask Loops to divide by the active-token count `N`
+  and multiply the advantages by `N / D`. This works because the `importance_sampling`,
+  `ppo`, `cispo` and `mis` losses are linear in positively scaled advantages. Dividing by
+  `N` on the trainer yields `1 / D` while keeping gradient clipping and reported metrics
+  at the normalized scale. For `fixed_budget`, `D` is the denominator in the table above.
+  For `task_mean`, `D` is the number of groups in the update times the group's `T_g`, so
+  it differs from group to group.
 
 The prepared rows can be split across several `forward_backward` calls. All of them
 must share one optimizer update, and they must not be mixed with rows from another
