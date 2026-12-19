@@ -162,6 +162,21 @@ async def test_a_built_in_loss_reaches_loops_with_the_settings_given_and_its_red
     assert fake_client.loss_fns == [(loss_fn, {**settings, "skip_token_normalization": skip})]
 
 
+@pytest.mark.parametrize(
+    "aggregation",
+    [
+        {"loss_aggregation": "fixed_budget", "loss_token_budget": 10},
+        {"loss_aggregation": "task_mean"},
+    ],
+    ids=["fixed_budget", "task_mean"],
+)
+async def test_client_weighted_aggregations_still_ask_loops_to_average(fake_client, aggregation):
+    t = trainer(fake_client, checkpoint_every=0, loss_fn="cispo", **aggregation)
+    await t.accumulate(datums(2))
+    await commit(t, rollouts=2)
+    assert fake_client.loss_fns == [("cispo", {"skip_token_normalization": False})]
+
+
 class CustomLossTransport(FakeClient):
     """The pinned SDK's own custom-loss path over a fake transport."""
 

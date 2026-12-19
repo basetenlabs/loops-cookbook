@@ -58,9 +58,9 @@ def test_loops_reductions_send_the_rows_unchanged(groups, mode, denominator):
 
 @pytest.mark.parametrize(
     ("mode", "averages"),
-    [("sum", False), ("token_mean", True), ("fixed_budget", False), ("task_mean", False)],
+    [("sum", False), ("token_mean", True), ("fixed_budget", True), ("task_mean", True)],
 )
-def test_only_token_mean_asks_loops_to_average(mode, averages):
+def test_only_sum_skips_loops_token_averaging(mode, averages):
     assert trainer_averages(settings(mode)) is averages
 
 
@@ -82,10 +82,13 @@ def test_only_advantages_change_and_originals_are_untouched(groups, mode):
     if mode == "fixed_budget":
         # Six configured rollouts, even though this selected batch has only five.
         assert batch.report.denominator == 60
-        assert batch.report.advantage_scale_min == pytest.approx(1 / 60)
+        assert batch.report.advantage_scale_min == pytest.approx(12 / 60)
+        assert batch.report.advantage_scale_max == pytest.approx(12 / 60)
     else:
         assert batch.report.denominator is None
         assert batch.report.group_denominators == (12, 16)
+        assert batch.report.advantage_scale_min == pytest.approx(12 / 16)
+        assert batch.report.advantage_scale_max == pytest.approx(12 / 12)
 
 
 def test_multiturn_actions_use_one_episode_budget_and_tool_tokens_are_ignored():
@@ -106,7 +109,7 @@ def test_multiturn_actions_use_one_episode_budget_and_tool_tokens_are_ignored():
     assert batch.rows[0].datum.loss_fn_inputs["target_tokens"].data.tolist() == [2, 3, 4, 90, 91, 5]
     assert batch.rows[0].actions == ((1, 3), (5, 6))
     assert batch.rows[0].datum.loss_fn_inputs["advantages"].data.tolist() == pytest.approx(
-        [0, 0.5 / 60, 0.5 / 60, 0, 0, 0.5 / 60]
+        [0, 0.5 * 3 / 60, 0.5 * 3 / 60, 0, 0, 0.5 * 3 / 60]
     )
 
 
@@ -147,7 +150,23 @@ def test_empty_task_groups_are_rejected(groups):
         aggregate_loss(groups, settings("task_mean"))
 
 
-@pytest.mark.parametrize("loss_fn", ["importance_sampling", "ppo", "cispo"])
+def test_scaling_above_one_weights_short_groups_and_rejects_float32_overflow():
+    # A short task group gets scale > 1 when active > len(groups) * T_g.
+    unequal = [[row("short", 1, 0.5)], [row("long", 9, -0.5)]]
+    batch = aggregate_loss(unequal, settings("task_mean"))
+    assert batch.report.active_tokens == 10
+    assert batch.report.group_denominators == (2, 18)
+    assert batch.report.advantage_scale_max == pytest.approx(10 / 2)
+    assert batch.report.advantage_scale_min == pytest.approx(10 / 18)
+    assert batch.rows[0].datum.loss_fn_inputs["advantages"].data.tolist() == pytest.approx(
+        [0, 0.5 * 10 / 2]
+    )
+    # Scaling above one must still reject advantages that overflow float32.
+    with pytest.raises(ValueError, match="finite in float32"):
+        aggregate_loss([[row("short", 1, 3e38)], [row("long", 9, -0.5)]], settings("task_mean"))
+
+
+@pytest.mark.parametrize("loss_fn", ["importance_sampling", "ppo", "cispo", "mis"])
 @pytest.mark.parametrize("mode", ["sum", "token_mean", "fixed_budget", "task_mean"])
 @pytest.mark.parametrize("chunks", [[5], [2, 3], [1, 1, 1, 1, 1]])
 def test_policy_gradients_match_direct_reduction_across_transport_chunks(
@@ -160,7 +179,8 @@ def test_policy_gradients_match_direct_reduction_across_transport_chunks(
     for both signs of advantage and for masked/zero-advantage positions.
     """
     torch = pytest.importorskip("torch")
-    batch = aggregate_loss(groups, settings(mode, loss_fn=loss_fn))
+    loss_cfg = {"mask_low_threshold": 0.5, "mask_high_threshold": 1.5} if loss_fn == "mis" else {}
+    batch = aggregate_loss(groups, settings(mode, loss_fn=loss_fn, loss_fn_config=loss_cfg))
     originals = [row.datum for group in groups for row in group]
 
     def token_losses(datum, offset):
@@ -174,6 +194,9 @@ def test_policy_gradients_match_direct_reduction_across_transport_chunks(
             losses = -ratio * weights
         elif loss_fn == "ppo":
             losses = -torch.minimum(ratio * weights, ratio.clamp(0.8, 1.2) * weights)
+        elif loss_fn == "mis":
+            keep = ((ratio >= 0.5) & (ratio <= 1.5)).float()
+            losses = -ratio * keep * weights
         else:
             losses = -ratio.clamp(0.8, 1.2).detach() * weights * new
         return (losses * mask).sum()

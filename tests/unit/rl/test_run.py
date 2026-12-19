@@ -340,7 +340,7 @@ async def test_composed_run(rl_run, mode, aggregation):
             for row in trainer.rows[0]
             for value in row.datum.loss_fn_inputs["advantages"].data
         ]
-        assert sorted(weights) == pytest.approx([-0.25 / 40] * 6 + [0.75 / 40] * 2)
+        assert sorted(weights) == pytest.approx([-0.25 * 8 / 40] * 6 + [0.75 * 8 / 40] * 2)
     if mode == "sync":
         assert [r.minimum_policy_version for r in runtime.samples] == [0] * 4 + [1] * 4 + [2] * 4
 
@@ -373,9 +373,9 @@ async def test_task_mean_preserves_groups_when_one_task_is_admitted_twice(rl_run
     rows = trainer.rows[0]
     assert len(rows) == 16
     first = {value for row in rows[:4] for value in row.datum.loss_fn_inputs["advantages"].data}
-    assert sorted(first) == pytest.approx([-0.25 / 16, 0.75 / 16])
+    assert sorted(first) == pytest.approx([-0.25 * 32 / 16, 0.75 * 32 / 16])
     second = {value for row in rows[4:] for value in row.datum.loss_fn_inputs["advantages"].data}
-    assert sorted(second) == pytest.approx([-0.25 / 48, 0.75 / 48])
+    assert sorted(second) == pytest.approx([-0.25 * 32 / 48, 0.75 * 32 / 48])
     assert audit_run(run.out).rollouts == 8
 
 
