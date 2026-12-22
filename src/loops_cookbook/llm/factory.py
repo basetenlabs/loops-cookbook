@@ -48,6 +48,7 @@ COOKBOOK_RENDERERS: dict[str, str] = {
     "zai-org/GLM-5.3-BF16": _GLM53,
     "zai-org/GLM-5.3-Flash": _GLM53,
     "zai-org/GLM-5.3-Flash-BF16": _GLM53,
+    "baseten/GLM-5.4-OPD": _GLM53,
     "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16": _SUPER,
     "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16": _SUPER,
     "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": _ULTRA,

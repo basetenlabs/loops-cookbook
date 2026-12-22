@@ -8,12 +8,13 @@ is built and how to keep it correct. To find out which renderer a model needs an
 to select it, see
 [docs/reference/renderers.md](../../../../docs/reference/renderers.md).
 
-## GLM-5.3 (`glm53.py`)
+## GLM-5.3 and GLM-5.4-OPD (`glm53.py`)
 
-The GLM-5.3 extension renders GLM-5.3 and GLM-5.3-Flash so that the tokens match the
-model's Hugging Face chat template. Prime has its own GLM-5.3 and GLM-5.3-Flash
-renderers. On `renderers` 0.2.0, they differ from the template and the image processor
-in two ways, and each one changes the tokens that train:
+The GLM-5.3 extension renders GLM-5.3, GLM-5.3-Flash and GLM-5.4-OPD so that the tokens
+match each model's Hugging Face chat template. GLM-5.4-OPD ships the same tokenizer as
+GLM-5.3-Flash and a semantically identical chat template. Prime has its own GLM-5.3 and
+GLM-5.3-Flash renderers. On `renderers` 0.2.0, they differ from the template and the
+image processor in two ways, and each one changes the tokens that train:
 
 - They strip the whitespace around reasoning. The template renders
   `<think>\nplan\n</think>`, and Prime renders `<think>plan</think>`.
