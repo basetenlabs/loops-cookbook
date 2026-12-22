@@ -146,6 +146,22 @@ def test_a_repo_that_prime_pins_loads_through_prime(monkeypatch):
     assert calls == ["Qwen/Qwen4-35B-A3B"]
 
 
+@pytest.mark.parametrize("source", ["baseten/GLM-5.4-OPD", "baseten/glm-5.4-opd/"])
+def test_a_private_model_loads_from_its_public_tokenizer_repo(monkeypatch, source):
+    import transformers
+
+    from loops_cookbook.llm.factory import load_tokenizer
+
+    calls = []
+    monkeypatch.setattr(
+        transformers.AutoTokenizer,
+        "from_pretrained",
+        lambda name, **kwargs: calls.append((name, kwargs)),
+    )
+    load_tokenizer(source)
+    assert calls == [("zai-org/GLM-5.3-Flash", {})]
+
+
 @pytest.mark.parametrize(
     "path,match",
     [
