@@ -18,6 +18,8 @@ tasks = "tasks.jsonl"
 
 [model]
 base_model = "zai-org/GLM-5.4"
+# GLM-5.4 shares GLM-5.3-Flash's tokenizer. Remove this once zai-org/GLM-5.4 is public.
+tokenizer = "zai-org/GLM-5.3-Flash"
 max_seq_len = 32768
 lora_rank = 32
 renderer_chat_template_kwargs = { reasoning_effort = "low", clear_thinking = false }

@@ -111,13 +111,6 @@ TRUSTED_TOKENIZER_REVISIONS: dict[str, str] = {
     "moonshotai/Kimi-K3.1-Pro": "d9e99b0792a5e93b78ea9bea62a68167e36ddd9e",
 }
 
-# Public Hugging Face tokenizer repositories for private base models whose tokenizer
-# files are identical. Remove an entry once the model's own repository is public.
-_PUBLIC_TOKENIZER_REPOS: dict[str, str] = {
-    "zai-org/glm-5.4": "zai-org/GLM-5.3-Flash",
-    "baseten/glm-5.4-opd": "zai-org/GLM-5.3-Flash",
-}
-
 
 def load_tokenizer(source: str) -> object:
     """Load the Hugging Face tokenizer at ``source``, a repo ID or a local directory.
@@ -138,17 +131,16 @@ def load_tokenizer(source: str) -> object:
             f"tokenizer {source} names a Hugging Face repo, but a directory of that name "
             f"is here too. To use the directory, write ./{source}."
         )
-    resolved = _PUBLIC_TOKENIZER_REPOS.get(source.strip().rstrip("/").casefold(), source)
     # Import this late, because transformers takes seconds to import and not every
     # caller needs it.
     from transformers import AutoTokenizer
 
-    if resolved in TRUSTED_REVISIONS:
-        return prime_load_tokenizer(resolved)
-    revision = TRUSTED_TOKENIZER_REVISIONS.get(resolved)
+    if source in TRUSTED_REVISIONS:
+        return prime_load_tokenizer(source)
+    revision = TRUSTED_TOKENIZER_REVISIONS.get(source)
     if revision is not None:
-        return AutoTokenizer.from_pretrained(resolved, revision=revision, trust_remote_code=True)
-    return AutoTokenizer.from_pretrained(resolved)
+        return AutoTokenizer.from_pretrained(source, revision=revision, trust_remote_code=True)
+    return AutoTokenizer.from_pretrained(source)
 
 
 def create_renderer(
