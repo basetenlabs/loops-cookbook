@@ -243,7 +243,7 @@ class Trainer(LoopsTrainer):
         # centering name the sampler's record of each generation, so a run that uses
         # either has every sample recorded.
         self.sampler = await client.save_weights_and_get_sampling_client_async(
-            name="default", record_stability_info=self.config.training.records_generations
+            record_stability_info=self.config.training.records_generations
         )
         self.sampler_version = self._version
         logger.info("Published initial adapter at policy version %d", self._version)
@@ -498,11 +498,8 @@ class Trainer(LoopsTrainer):
         self._applied(step, after)
         self._version = after
 
-        # The per-step weight sync goes to "default". The paired sampler hot-swaps to
-        # it, and it is overwritten every step by design. A serverless sampling client
-        # is pinned to this publication instead, because the SDK gives each serverless
-        # save a name of its own. So its samples take ``sampler_version``, and leases
-        # read the new handle at their next generation.
+        # A serverless sampling client stays pinned to the weights it received.
+        # Replace the client and its version together before the next generation.
         started = monotonic()
         self.sampler = await self.client.save_weights_and_get_sampling_client_async(
             record_stability_info=self.config.training.records_generations

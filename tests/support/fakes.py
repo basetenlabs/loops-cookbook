@@ -137,7 +137,7 @@ class FakeClient:
         self.recorded: list[bool] = []
         self.loss_fns: list[tuple] = []
         self.optim_steps = 0
-        self.published: list[str] = []
+        self.published: list[str | None] = []
         self.sampler_checkpoints: list[tuple[str, object]] = []
         self.state_checkpoints: list[tuple[str, object]] = []
         self.policy_version = 0
@@ -168,13 +168,13 @@ class FakeClient:
         )
 
     async def save_weights_and_get_sampling_client_async(
-        self, name="default", *, record_stability_info=False
+        self, name=None, *, record_stability_info=False
     ):
         self.published.append(name)
         self.recorded.append(record_stability_info)
         return self.sampling_client
 
-    async def save_weights_for_sampler_async(self, name="default", ttl_seconds=None):
+    async def save_weights_for_sampler_async(self, name, ttl_seconds=None):
         self.sampler_checkpoints.append((name, ttl_seconds))
         return Future(
             SimpleNamespace(

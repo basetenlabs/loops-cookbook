@@ -249,6 +249,14 @@ one last time. Then it trains on them in these steps:
    always writes both.
 6. The run appends one record to `steps.jsonl` with everything the step reported.
 
+Even if you set `[output] sampler_checkpoint_every = 0`, the run still publishes
+weights to the paired sampler at startup and after every update. The SDK chooses
+a new [checkpoint](https://docs.baseten.co/loops/save-checkpoints) name each time.
+Your organization's [checkpoint expiry policy](https://docs.baseten.co/loops/checkpoint-expiry)
+applies to these checkpoints. If your organization sets no expiry, Loops can keep
+them indefinitely. Use `[output] checkpoint_ttl_seconds` to control how long Loops
+keeps the separate saves for evaluation and resume, such as `step-10`.
+
 A run can also end in other ways. It can be interrupted with Ctrl-C or by the SIGTERM
 that a scheduler sends, it can abort or fail, or its Loops run can end. When that
 happens, the run saves the trainer state of its last applied update on the way out, if

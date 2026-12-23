@@ -346,8 +346,10 @@ class OutputSettings(Section):
     )
     checkpoint_ttl_seconds: int = Field(
         ge=0,
-        description="How long Loops keeps each remote checkpoint, in seconds. 0 keeps "
-        f"checkpoints indefinitely. Any other value must be at least {MIN_CHECKPOINT_TTL_SECONDS}, "
+        description="Set how long Loops keeps trainer state and sampler weights saved for "
+        "evaluation, in seconds. This setting does not apply to weight syncs during RL. "
+        "Set it to 0 to use your organization's checkpoint expiry policy. "
+        f"Any other value must be at least {MIN_CHECKPOINT_TTL_SECONDS}, "
         f"which is one hour, and at most {MAX_CHECKPOINT_TTL_SECONDS}, which is ten 365-day "
         "years. Loops refuses to save a checkpoint with a retention outside that range.",
     )
@@ -359,8 +361,8 @@ class OutputSettings(Section):
         # deep into a run.
         if value and not MIN_CHECKPOINT_TTL_SECONDS <= value <= MAX_CHECKPOINT_TTL_SECONDS:
             raise ValueError(
-                f"{value} is outside the range Loops accepts. Set it to 0 to keep "
-                "checkpoints indefinitely, or to a value from "
+                f"{value} is outside the range Loops accepts. Set it to 0 to use "
+                "your organization's checkpoint expiry policy, or to a value from "
                 f"{MIN_CHECKPOINT_TTL_SECONDS}, which is one hour, to "
                 f"{MAX_CHECKPOINT_TTL_SECONDS}, which is ten years."
             )
@@ -368,7 +370,7 @@ class OutputSettings(Section):
 
     @property
     def checkpoint_ttl(self) -> int | None:
-        """The retention sent with each checkpoint save. ``None`` keeps the checkpoint."""
+        """Return the requested retention or ``None`` to use the organization's policy."""
         return self.checkpoint_ttl_seconds or None
 
 
