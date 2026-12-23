@@ -1,4 +1,4 @@
-# The live renderer check for baseten/GLM-5.4-OPD.
+# The live renderer check for zai-org/GLM-5.4.
 # uv run loops check examples/renderer_check/glm54_opd.toml
 
 recipe = "rl"
@@ -17,7 +17,7 @@ max_turns = 12
 tasks = "tasks.jsonl"
 
 [model]
-base_model = "baseten/GLM-5.4-OPD"
+base_model = "zai-org/GLM-5.4"
 max_seq_len = 32768
 lora_rank = 32
 renderer_chat_template_kwargs = { reasoning_effort = "low", clear_thinking = false }

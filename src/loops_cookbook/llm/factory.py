@@ -48,6 +48,7 @@ COOKBOOK_RENDERERS: dict[str, str] = {
     "zai-org/GLM-5.3-BF16": _GLM53,
     "zai-org/GLM-5.3-Flash": _GLM53,
     "zai-org/GLM-5.3-Flash-BF16": _GLM53,
+    "zai-org/GLM-5.4": _GLM53,
     "baseten/GLM-5.4-OPD": _GLM53,
     "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16": _SUPER,
     "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16": _SUPER,
@@ -113,6 +114,7 @@ TRUSTED_TOKENIZER_REVISIONS: dict[str, str] = {
 # Public Hugging Face tokenizer repositories for private base models whose tokenizer
 # files are identical. Remove an entry once the model's own repository is public.
 _PUBLIC_TOKENIZER_REPOS: dict[str, str] = {
+    "zai-org/glm-5.4": "zai-org/GLM-5.3-Flash",
     "baseten/glm-5.4-opd": "zai-org/GLM-5.3-Flash",
 }
 

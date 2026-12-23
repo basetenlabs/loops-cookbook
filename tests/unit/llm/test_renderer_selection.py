@@ -146,7 +146,10 @@ def test_a_repo_that_prime_pins_loads_through_prime(monkeypatch):
     assert calls == ["Qwen/Qwen4-35B-A3B"]
 
 
-@pytest.mark.parametrize("source", ["baseten/GLM-5.4-OPD", "baseten/glm-5.4-opd/"])
+@pytest.mark.parametrize(
+    "source",
+    ["zai-org/GLM-5.4", "zai-org/glm-5.4/", "baseten/GLM-5.4-OPD", "baseten/glm-5.4-opd/"],
+)
 def test_a_private_model_loads_from_its_public_tokenizer_repo(monkeypatch, source):
     import transformers
 
@@ -277,6 +280,14 @@ def test_default_renderer_can_be_selected_explicitly(caplog):
             ),
         ),
         (
+            "zai-org/GLM-5.4",
+            None,
+            (
+                "the cookbook's for zai-org/GLM-5.4: "
+                "loops_cookbook.llm.renderer_extensions.glm53:renderer"
+            ),
+        ),
+        (
             "baseten/GLM-5.4-OPD",
             None,
             (
@@ -285,7 +296,15 @@ def test_default_renderer_can_be_selected_explicitly(caplog):
             ),
         ),
     ],
-    ids=["prime", "cookbook", "setting", "cookbook qwen38", "cookbook muse", "cookbook glm54"],
+    ids=[
+        "prime",
+        "cookbook",
+        "setting",
+        "cookbook qwen38",
+        "cookbook muse",
+        "cookbook glm54",
+        "cookbook glm54 opd",
+    ],
 )
 def test_check_names_where_the_renderer_comes_from(tokenizer_name, renderer, source):
     from loops_cookbook.llm.factory import renderer_source
