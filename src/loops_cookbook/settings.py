@@ -341,17 +341,15 @@ class OutputSettings(Section):
     )
     sampler_checkpoint_every: int = Field(
         ge=0,
-        description="Stage servable adapter weights every N updates. 0 turns this off. "
-        "The update at max_steps is always saved.",
+        description="Save sampler weights for later evaluation every N updates. "
+        "Set this to 0 to skip scheduled saves. The run always saves the weights at max_steps.",
     )
     checkpoint_ttl_seconds: int = Field(
         ge=0,
-        description="Set how long Loops keeps trainer state and sampler weights saved for "
-        "evaluation, in seconds. This setting does not apply to weight syncs during RL. "
-        "Set it to 0 to use your organization's checkpoint expiry policy. "
-        f"Any other value must be at least {MIN_CHECKPOINT_TTL_SECONDS}, "
-        f"which is one hour, and at most {MAX_CHECKPOINT_TTL_SECONDS}, which is ten 365-day "
-        "years. Loops refuses to save a checkpoint with a retention outside that range.",
+        description="Set how long Loops keeps checkpoints, in seconds. "
+        "Use 0 for your organization's checkpoint expiry policy. "
+        f"Otherwise, choose a value from {MIN_CHECKPOINT_TTL_SECONDS} seconds (one hour) "
+        f"to {MAX_CHECKPOINT_TTL_SECONDS} seconds (ten years).",
     )
 
     @field_validator("checkpoint_ttl_seconds")
