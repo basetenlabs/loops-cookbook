@@ -80,7 +80,7 @@ async def test_the_new_policy_version_is_recorded_before_the_sampler_can_serve_i
     t = trainer(fake_client, checkpoint_every=0)
     during_publication = []
 
-    async def publish(name="default", *, record_stability_info=False):
+    async def publish(name=None, *, record_stability_info=False):
         during_publication.append(t.policy_version)
         return fake_client.sampling_client
 
@@ -248,11 +248,11 @@ async def test_step_checkpoints_are_named_by_optimizer_step(fake_client):
         assert report.checkpoint == (f"step-{step}" if step % 2 else None)
     assert fake_client.sampler_checkpoints == [("step-1", 3600), ("step-3", 3600)]
     assert fake_client.state_checkpoints == [("step-1", 3600), ("step-3", 3600)]
-    # The per-step sync still happened on every step.
-    assert fake_client.published == ["default"] * 4
+    # The SDK chooses a fresh name for each sync, even when the run saves step-N.
+    assert fake_client.published == [None] * 4
 
 
-async def test_a_retention_of_zero_keeps_checkpoints_without_a_ttl(fake_client):
+async def test_zero_leaves_checkpoint_expiry_to_loops(fake_client):
     t = trainer(fake_client, checkpoint_every=1, checkpoint_ttl_seconds=0)
     await t.accumulate(datums(2))
     await commit(t, rollouts=2)
@@ -260,12 +260,12 @@ async def test_a_retention_of_zero_keeps_checkpoints_without_a_ttl(fake_client):
     assert fake_client.state_checkpoints == [("step-0", None)]
 
 
-async def test_save_every_zero_keeps_nothing_but_still_syncs(fake_client):
+async def test_zero_skips_scheduled_checkpoints_but_still_syncs(fake_client):
     t = trainer(fake_client, checkpoint_every=0)
     await t.accumulate(datums(2))
     assert (await commit(t, rollouts=2)).checkpoint is None
     assert not fake_client.sampler_checkpoints and not fake_client.state_checkpoints
-    assert fake_client.published == ["default"]
+    assert fake_client.published == [None]
 
 
 async def test_the_final_update_is_kept_whatever_the_cadence_says(fake_client):
@@ -308,7 +308,7 @@ async def test_an_eval_keeps_the_weights_the_cadence_would_skip_at_the_path_publ
 async def test_weights_without_a_servable_path_fail_only_an_eval_that_needs_them(
     fake_client, for_an_eval, path
 ):
-    async def no_path(name="default", ttl_seconds=None):
+    async def no_path(name, ttl_seconds=None):
         return Future(SimpleNamespace(version=1, path=path))
 
     fake_client.save_weights_for_sampler_async = no_path
@@ -570,7 +570,7 @@ async def test_start_publishes_the_version_it_restored_before_any_rollout(
     t = Trainer(make_config(), resume_from)
     await t.start()
     assert t.policy_version == t.sampler_version == (7 if resume_from else 0)
-    assert loops_service.client.published == ["default"]
+    assert loops_service.client.published == [None]
 
 
 @pytest.mark.parametrize("replay", [True, False])

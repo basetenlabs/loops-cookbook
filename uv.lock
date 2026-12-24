@@ -263,7 +263,7 @@ wheels = [
 
 [[package]]
 name = "baseten-loops"
-version = "0.40.0"
+version = "0.41.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "baseten" },
@@ -280,9 +280,9 @@ dependencies = [
     { name = "transformers" },
     { name = "wandb" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b7/da/09120c9992ef9644fe9d5bb26b17faef49b66fbc586602f28a05d95c9a52/baseten_loops-0.40.0.tar.gz", hash = "sha256:e0376c6c9f9fcd6fb63e668bb3cc8eff2dac3f8493d9d2dd12d2a7851f7dff4b", size = 440533, upload-time = "2026-12-18T21:17:41.854Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d1/0b/51b5a830b374478e76b0e4ffca12cdc68713c88a1aea507db7770a0d201f/baseten_loops-0.41.1.tar.gz", hash = "sha256:648b2e7b591c3adf350e5df3ff87ded8657b618a26aa05db53cfe65e6ff28384", size = 447263, upload-time = "2026-12-23T22:26:31.262Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fc/72/a9c1c31d3f6339dcd3999f12339a0765ab95f044861a3fdfc08a37e5de80/baseten_loops-0.40.0-py3-none-any.whl", hash = "sha256:105979b78eacc5aa72ab7e2660b51560d9e5452f70ad44ce6fff1dd975b1b9ea", size = 136944, upload-time = "2026-12-18T21:17:40.152Z" },
+    { url = "https://files.pythonhosted.org/packages/75/67/7c52ed1c2b1d890d48624ecc75a7468fe22e2e79129772812c7625fa89b2/baseten_loops-0.41.1-py3-none-any.whl", hash = "sha256:f2ae8c5dcbc1dca0323d472784ff0b7e06bfff0e3811d1e4e474b4c499d01442", size = 139302, upload-time = "2026-12-23T22:26:30.118Z" },
 ]
 
 [package.optional-dependencies]
@@ -362,8 +362,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.4" },
-    { name = "baseten-loops", specifier = ">=0.40.0,<0.41" },
-    { name = "baseten-loops", extras = ["torch"], marker = "extra == 'custom-loss'", specifier = ">=0.40.0,<0.41" },
+    { name = "baseten-loops", specifier = ">=0.41.1,<0.42" },
+    { name = "baseten-loops", extras = ["torch"], marker = "extra == 'custom-loss'", specifier = ">=0.41.1,<0.42" },
     { name = "baseten-loops-wire-types", specifier = ">=0.1.5,<0.2" },
     { name = "blaxel", marker = "extra == 'blaxel'", specifier = ">=0.4.20,<0.4.34" },
     { name = "blaxel", marker = "extra == 'harbor-blaxel'", specifier = ">=0.4.20,<0.4.34" },
