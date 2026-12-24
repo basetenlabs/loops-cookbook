@@ -241,13 +241,26 @@ one last time. Then it trains on them in these steps:
    published from it.
 4. The policy version advances with the optimizer step. If it doesn't advance, the
    trainer no longer holds the run's earlier updates, and the run refuses to
-   continue. The run then publishes the weights to the paired sampler.
+   continue. The run then sends the new weights to the paired sampler for the next
+   rollouts. This is a weight sync.
 5. Every `sampler_checkpoint_every` updates, the run stages the sampler weights under
    the name `step-N`. Every `trainer_checkpoint_every` updates, it also saves the full
    trainer state, including the optimizer moments, under the same name. It then
    writes a resume manifest to `checkpoints/step-N.json`. The update at `max_steps`
    always writes both.
 6. The run appends one record to `steps.jsonl` with everything the step reported.
+
+**Do not use weight syncs as checkpoints.** Neither `loops eval` nor
+`loops run --resume` can use a weight sync. Choose which
+[checkpoints](https://docs.baseten.co/loops/save-checkpoints) to save in `[output]`.
+
+- To [evaluate a step later](#evaluating-after-the-fact), set
+  `sampler_checkpoint_every` to save the sampler weights.
+- To [resume training](#continue-or-fork-a-run), set `trainer_checkpoint_every`
+  to save the trainer state.
+
+For example, set both to 10 to save sampler weights and trainer state every ten
+updates. Steps start at 0, so the first scheduled save is `step-9`.
 
 A run can also end in other ways. It can be interrupted with Ctrl-C or by the SIGTERM
 that a scheduler sends, it can abort or fail, or its Loops run can end. When that
