@@ -149,7 +149,7 @@ def test_a_wandb_project_name_wandb_would_refuse_is_refused_at_load():
 
 
 @pytest.mark.parametrize(
-    "ttl", [0, 3600, 315_360_000], ids=["indefinitely", "an hour", "ten years"]
+    "ttl", [0, 3600, 315_360_000], ids=["organization policy", "an hour", "ten years"]
 )
 def test_a_checkpoint_ttl_loops_accepts_is_accepted(ttl):
     assert make_config(checkpoint_ttl_seconds=ttl).output.checkpoint_ttl_seconds == ttl
@@ -158,7 +158,9 @@ def test_a_checkpoint_ttl_loops_accepts_is_accepted(ttl):
 @pytest.mark.parametrize("ttl", [1, 3599, 315_360_001])
 def test_a_checkpoint_ttl_loops_would_refuse_is_refused_at_load(ttl):
     """Loops refuses it only when it saves the first checkpoint, deep into a run."""
-    with pytest.raises(ValidationError, match="0 to keep checkpoints indefinitely"):
+    with pytest.raises(
+        ValidationError, match="0 to use your organization's checkpoint expiry policy"
+    ):
         make_config(checkpoint_ttl_seconds=ttl)
 
 
